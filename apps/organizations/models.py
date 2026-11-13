@@ -3,6 +3,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.db.models.functions import Trim
+from django.db.models.lookups import Exact
 
 
 TIMEZONE_CHOICES = [
@@ -34,6 +36,20 @@ class Organization(models.Model):
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=~Exact(Trim(models.F("name")), models.Value("")),
+                name="organizations_name_not_empty",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        self.name = self.name.strip()
+        if not self.name:
+            raise ValidationError({"name": "Enter an organization name."})
 
     def __str__(self):
         return self.name

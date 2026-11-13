@@ -2,11 +2,26 @@ import uuid
 
 from django.core.exceptions import ValidationError
 from django.test import TestCase
+from django.db import IntegrityError, transaction
 
 from .models import Organization, validate_timezone
 
 
 class OrganizationTests(TestCase):
+    def test_blank_organization_name_rejected(self):
+        for name in ("", "   "):
+            with self.subTest(name=name):
+                with self.assertRaises(ValidationError):
+                    Organization(name=name).full_clean()
+                with self.assertRaises(IntegrityError), transaction.atomic():
+                    Organization.objects.create(name=name)
+
+    def test_same_name_does_not_merge_organizations(self):
+        first = Organization.objects.create(name="Alpha")
+        second = Organization.objects.create(name="Alpha")
+        self.assertNotEqual(first.pk, second.pk)
+        self.assertNotEqual(first.public_id, second.public_id)
+
     def test_create_organization_with_defaults(self):
         organization = Organization.objects.create(name="Alpha")
         organization.refresh_from_db()

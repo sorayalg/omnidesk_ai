@@ -40,6 +40,7 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     # LOCAL APPS
     'apps.accounts',
+    'apps.organizations.apps.OrganizationsConfig',
 
 ]
 

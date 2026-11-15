@@ -1,24 +1,97 @@
 import logging
 from hashlib import sha256
 
+from django.contrib.auth import authenticate, login, logout
+from django.middleware.csrf import get_token
+
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError
 from django.utils.decorators import method_decorator
 from django.views.decorators.debug import sensitive_post_parameters
+from django.views.decorators.csrf import csrf_protect
 from rest_framework import status
 from rest_framework.parsers import JSONParser
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.authentication import SessionAuthentication
 from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import CustomUser
+from .serializers import LoginSerializer
+from .throttling import LoginThrottle
+from apps.subscriptions.models import Subscription
 from .serializers import EmailVerificationSerializer, OrganizationSignupSerializer, ResendVerificationSerializer
 from .services import confirm_email, register_organization, send_verification_email, verification_user
 from .throttling import ResendVerificationThrottle, SignupThrottle, VerifyEmailThrottle
 
 logger = logging.getLogger(__name__)
+
+
+class SessionAccountView(APIView):
+    authentication_classes = [SessionAuthentication]
+    permission_classes = [IsAuthenticated]
+    parser_classes = [JSONParser]
+    renderer_classes = [JSONRenderer]
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        response["Cache-Control"] = "no-store"
+        return response
+
+
+class CsrfTokenView(SessionAccountView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        return Response({"csrf_token": get_token(request)})
+
+
+@method_decorator(csrf_protect, name="dispatch")
+@method_decorator(sensitive_post_parameters("password"), name="dispatch")
+class LoginView(SessionAccountView):
+    # Explicit CSRF protection is required even before a session exists.
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_classes = [LoginThrottle]
+
+    def post(self, request):
+        serializer = LoginSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = authenticate(request=request, **serializer.validated_data)
+        if user is None or user.account_type != CustomUser.AccountType.ORGANIZATION:
+            return Response({"detail": "Invalid email or password."}, status=status.HTTP_400_BAD_REQUEST)
+        login(request, user)
+        return Response({"detail": "Logged in.", "csrf_token": get_token(request)})
+
+
+class LogoutView(SessionAccountView):
+    def post(self, request):
+        logout(request)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class CurrentAccountView(SessionAccountView):
+    def get(self, request):
+        user = request.user
+        organization = user.organization
+        subscription = Subscription.objects.filter(organization_id=user.organization_id).first()
+        valid = Subscription.objects.valid().filter(organization_id=user.organization_id).exists()
+        return Response({
+            "id": user.pk, "email": user.email,
+            "first_name": user.first_name, "last_name": user.last_name, "role": user.role,
+            "organization": {
+                "id": str(organization.public_id), "name": organization.name,
+                "is_active": organization.is_active,
+            } if organization else None,
+            "subscription": {
+                "status": subscription.status, "starts_at": subscription.starts_at,
+                "ends_at": subscription.ends_at, "is_valid": valid,
+            } if subscription else None,
+            "can_access_workspace": bool(organization and organization.is_active and valid),
+        })
 
 
 class PublicOnboardingView(APIView):

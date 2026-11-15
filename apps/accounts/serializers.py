@@ -49,3 +49,8 @@ class EmailVerificationSerializer(StrictSerializer):
 
 class ResendVerificationSerializer(StrictSerializer):
     email = serializers.EmailField(max_length=254)
+
+
+class LoginSerializer(StrictSerializer):
+    email = serializers.EmailField(max_length=254)
+    password = serializers.CharField(write_only=True, trim_whitespace=False)

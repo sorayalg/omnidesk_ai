@@ -7,6 +7,11 @@ class SignupThrottle(AnonRateThrottle):
     rate = "10/min"
 
 
+class LoginThrottle(AnonRateThrottle):
+    scope = "account_login"
+    rate = "10/min"
+
+
 class ResendVerificationThrottle(AnonRateThrottle):
     scope = "email_verification_resend"
     rate = "10/min"

@@ -1,3 +1,4 @@
+from datetime import timedelta
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
@@ -6,6 +7,7 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 from rest_framework.views import APIView
 
 from apps.organizations.models import Organization
+from apps.subscriptions.models import Subscription
 from .models import CustomUser
 
 
@@ -24,6 +26,10 @@ class OrganizationAccessTests(TestCase):
         self.user = CustomUser.objects.create_user(
             "owner@example.com", organization=self.organization,
             role=CustomUser.Role.ADMIN, is_active=True, email_verified_at=timezone.now(),
+        )
+        self.subscription = Subscription.objects.create(
+            organization=self.organization, starts_at=timezone.now() - timedelta(days=1),
+            ends_at=timezone.now() + timedelta(days=1),
         )
 
     def response(self, view, user=None):
@@ -61,4 +67,27 @@ class OrganizationAccessTests(TestCase):
         self.assertEqual(self.response(WorkspaceView, self.user).status_code, 403)
         self.user.is_active = True
         self.user.email_verified_at = None
+        self.assertEqual(self.response(WorkspaceView, self.user).status_code, 403)
+
+    def test_missing_expired_future_and_canceled_subscription_deny_workspace(self):
+        self.organization.is_active = True
+        self.organization.save(update_fields=["is_active"])
+        now = timezone.now()
+        for changes in (
+            {"ends_at": now},
+            {"starts_at": now + timedelta(hours=1), "ends_at": now + timedelta(days=2)},
+            {"starts_at": now - timedelta(days=1), "status": Subscription.Status.CANCELED},
+        ):
+            Subscription.objects.filter(pk=self.subscription.pk).update(**changes)
+            self.assertEqual(self.response(WorkspaceView, self.user).status_code, 403)
+            self.assertEqual(self.response(AccountView, self.user).status_code, 200)
+        self.subscription.delete()
+        self.assertEqual(self.response(WorkspaceView, self.user).status_code, 403)
+
+    def test_another_organizations_subscription_does_not_grant_access(self):
+        self.organization.is_active = True
+        self.organization.save(update_fields=["is_active"])
+        other = Organization.objects.create(name="Beta", is_active=True)
+        self.subscription.organization = other
+        self.subscription.save(update_fields=["organization"])
         self.assertEqual(self.response(WorkspaceView, self.user).status_code, 403)

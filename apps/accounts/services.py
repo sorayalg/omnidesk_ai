@@ -45,7 +45,7 @@ def send_verification_email(user):
 
 @transaction.atomic
 def register_organization(*, organization_name, first_name, last_name, email, password):
-    organization = Organization(name=organization_name, is_active=False)
+    organization = Organization(name=organization_name, is_active=True)
     organization.full_clean()
     organization.save()
     user = CustomUser.objects.create_user(

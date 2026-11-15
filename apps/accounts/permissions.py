@@ -1,14 +1,14 @@
 from rest_framework.permissions import BasePermission
+from apps.subscriptions.models import Subscription
 
 
 class HasActiveOrganization(BasePermission):
-    """Workspace APIs require a verified account and an active organization.
+    """Workspace APIs require a verified account, active organization and subscription.
 
     Account and billing endpoints must declare their own permissions explicitly.
-    Subscription entitlement checks will be added with subscription management.
     """
 
-    message = "An active organization is required to access this resource."
+    message = "An active organization and a valid subscription are required."
 
     def has_permission(self, request, view):
         user = request.user
@@ -23,4 +23,5 @@ class HasActiveOrganization(BasePermission):
             and user.email_verified_at is not None
             and user.organization_id is not None
             and user.organization.is_active
+            and Subscription.objects.valid().filter(organization_id=user.organization_id).exists()
         )

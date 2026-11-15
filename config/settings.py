@@ -42,6 +42,7 @@ INSTALLED_APPS = [
     'rest_framework',
     'apps.accounts',
     'apps.organizations.apps.OrganizationsConfig',
+    'apps.subscriptions.apps.SubscriptionsConfig',
 
 ]
 

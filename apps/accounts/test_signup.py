@@ -41,10 +41,11 @@ class OrganizationSignupAPITests(TestCase):
     def confirm(self, token):
         return self.client.post(reverse("accounts:verify-email"), {"token": token})
 
-    def test_signup_creates_inactive_organization_admin_and_sends_trusted_link(self):
+    def test_signup_creates_unverified_admin_without_subscription_and_sends_trusted_link(self):
         user = self.signup()
         self.assertFalse(user.is_active)
-        self.assertFalse(user.organization.is_active)
+        self.assertTrue(user.organization.is_active)
+        self.assertFalse(hasattr(user.organization, "subscription"))
         self.assertEqual(user.organization.name, "Alpha")
         self.assertEqual(user.role, CustomUser.Role.ADMIN)
         self.assertEqual(user.account_type, CustomUser.AccountType.ORGANIZATION)
@@ -69,7 +70,7 @@ class OrganizationSignupAPITests(TestCase):
         self.assertNotIn("sessionid", response.cookies)
         user.refresh_from_db()
         self.assertTrue(user.is_active)
-        self.assertFalse(user.organization.is_active)
+        self.assertTrue(user.organization.is_active)
         self.assertIsNotNone(user.email_verified_at)
         self.assertEqual(authenticate(email=user.email, password=self.data["password1"]), user)
         self.assertEqual(self.confirm(token).status_code, 400)
@@ -91,11 +92,11 @@ class OrganizationSignupAPITests(TestCase):
 
     def test_email_confirmation_preserves_existing_organization_state(self):
         user = self.signup()
-        Organization.objects.filter(pk=user.organization_id).update(is_active=True)
+        Organization.objects.filter(pk=user.organization_id).update(is_active=False)
         self.assertEqual(self.confirm(self.emailed_token()).status_code, 200)
         user.refresh_from_db()
         self.assertTrue(user.is_active)
-        self.assertTrue(user.organization.is_active)
+        self.assertFalse(user.organization.is_active)
 
     def test_required_company_name_password_rules_and_matching(self):
         for changes in ({"organization_name": "   "}, {"password1": "123", "password2": "123"},
@@ -134,7 +135,7 @@ class OrganizationSignupAPITests(TestCase):
             self.assertEqual(self.confirm(token).status_code, 400)
         user.refresh_from_db()
         self.assertFalse(user.is_active)
-        self.assertFalse(user.organization.is_active)
+        self.assertTrue(user.organization.is_active)
 
     def test_token_bound_to_email_and_cannot_activate_internal_account(self):
         user = self.signup()

@@ -39,6 +39,7 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     # LOCAL APPS
+    'rest_framework',
     'apps.accounts',
     'apps.organizations.apps.OrganizationsConfig',
 
@@ -131,3 +132,21 @@ STATIC_URL = 'static/'
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+# Local development prints email to the web process output. Use SMTP in deployment.
+EMAIL_BACKEND = os.getenv("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "noreply@omnidesk.example")
+PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "http://localhost:8001")
+EMAIL_VERIFICATION_TIMEOUT = 24 * 60 * 60
+EMAIL_HOST = os.getenv("EMAIL_HOST", "localhost")
+EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "True").lower() == "true"
+EMAIL_TIMEOUT = 10
+
+# Do not trust forwarded IP headers from unconfigured proxies for API throttles.
+REST_FRAMEWORK = {
+    "NUM_PROXIES": 0,
+    "DEFAULT_PERMISSION_CLASSES": ["apps.accounts.permissions.HasActiveOrganization"],
+}

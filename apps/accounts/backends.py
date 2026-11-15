@@ -2,7 +2,7 @@ from django.contrib.auth.backends import ModelBackend
 
 
 class OrganizationModelBackend(ModelBackend):
-    """Enforce account and organization state for login and session loading."""
+    """Authenticate accounts; workspace access is enforced by API permissions."""
 
     def user_can_authenticate(self, user):
         if not super().user_can_authenticate(user):
@@ -16,5 +16,4 @@ class OrganizationModelBackend(ModelBackend):
             and not user.is_superuser
             and user.role in user.Role.values
             and user.email_verified_at is not None
-            and user.organization.is_active
         )

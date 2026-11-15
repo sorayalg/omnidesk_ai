@@ -78,7 +78,7 @@ class CustomUserTests(TestCase):
         with self.assertRaises(IntegrityError), transaction.atomic():
             user.save()
 
-    def test_inactive_organization_blocks_login_and_existing_session(self):
+    def test_inactive_organization_allows_account_login_and_existing_session(self):
         user = self.create_customer("agent@example.com", "Strong-pass-927!")
         user.email_verified_at = timezone.now()
         user.is_active = True
@@ -92,8 +92,8 @@ class CustomUserTests(TestCase):
         self.assertEqual(get_user(request), user)
         self.organization.is_active = False
         self.organization.save()
-        self.assertIsNone(authenticate(email=user.email, password="Strong-pass-927!"))
-        self.assertFalse(get_user(request).is_authenticated)
+        self.assertEqual(authenticate(email=user.email, password="Strong-pass-927!"), user)
+        self.assertEqual(get_user(request), user)
 
     def test_create_superuser(self):
         user = CustomUser.objects.create_superuser("admin@example.com", "Strong-pass-927!")

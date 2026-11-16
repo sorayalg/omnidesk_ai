@@ -43,6 +43,7 @@ INSTALLED_APPS = [
     'apps.accounts',
     'apps.organizations.apps.OrganizationsConfig',
     'apps.subscriptions.apps.SubscriptionsConfig',
+    'apps.invitations.apps.InvitationsConfig',
 
 ]
 
@@ -139,6 +140,7 @@ EMAIL_BACKEND = os.getenv("EMAIL_BACKEND", "django.core.mail.backends.console.Em
 DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "noreply@omnidesk.example")
 PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "http://localhost:8001")
 EMAIL_VERIFICATION_TIMEOUT = 24 * 60 * 60
+INVITATION_TIMEOUT = 3 * 24 * 60 * 60
 EMAIL_HOST = os.getenv("EMAIL_HOST", "localhost")
 EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
 EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")

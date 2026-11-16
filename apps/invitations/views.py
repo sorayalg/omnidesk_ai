@@ -12,6 +12,7 @@ from apps.accounts.views import PublicOnboardingView, SessionAccountView
 from .models import Invitation
 from .serializers import AcceptInvitationSerializer, CreateInvitationSerializer, InvitationSerializer
 from .services import accept_invitation, cancel_invitation, create_invitation
+from .services import InvitationDeliveryError, invitation_for_token
 
 
 class AcceptInvitationThrottle(AnonRateThrottle):
@@ -22,6 +23,21 @@ class AcceptInvitationThrottle(AnonRateThrottle):
 @method_decorator(sensitive_post_parameters("password", "token"), name="dispatch")
 class InvitationAcceptView(PublicOnboardingView):
     throttle_classes = [AcceptInvitationThrottle]
+
+    def get(self, request):
+        # Email scanners may follow the link; GET must never consume a token.
+        try:
+            invitation = invitation_for_token(request.query_params.get("token"))
+        except DjangoValidationError:
+            raise ValidationError({"detail": "Invalid or expired invitation."}) from None
+        response = Response({
+            "organization": invitation.organization.name,
+            "expires_at": invitation.expires_at,
+            "detail": "Submit your token, first_name, last_name and password to accept the invitation.",
+        })
+        response["Cache-Control"] = "no-store"
+        response["Referrer-Policy"] = "no-referrer"
+        return response
 
     def post(self, request):
         serializer = AcceptInvitationSerializer(data=request.data)
@@ -62,6 +78,9 @@ class InvitationListCreateView(SessionAccountView):
         serializer.is_valid(raise_exception=True)
         try:
             invitation, token = create_invitation(actor=request.user, **serializer.validated_data)
+        except InvitationDeliveryError:
+            return Response({"detail": "Invitation email delivery unavailable. Please try again later."},
+                            status=status.HTTP_503_SERVICE_UNAVAILABLE)
         except DjangoValidationError as error:
             raise ValidationError(error.message_dict if hasattr(error, "message_dict") else error.messages) from None
         # The bearer token is returned once, only to the creating administrator.

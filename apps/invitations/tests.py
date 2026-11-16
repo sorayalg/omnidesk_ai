@@ -1,9 +1,11 @@
 from datetime import timedelta
 from hashlib import sha256
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.test import TestCase
+from django.core import mail
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from django.urls import reverse
 from rest_framework.test import APIClient
@@ -88,6 +90,40 @@ class InvitationAPITests(TestCase):
 
     def cancel_url(self, pk):
         return reverse("invitations:cancel", args=[pk])
+
+    @override_settings(PUBLIC_BASE_URL="https://omnidesk.example/", DEFAULT_FROM_EMAIL="invites@omnidesk.example")
+    def test_creation_emails_safe_preview_link_and_expiry(self):
+        response = self.client.post(self.url, self.payload, format="json")
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(len(mail.outbox), 1)
+        message = mail.outbox[0]
+        self.assertEqual(message.to, ["agent@example.com"])
+        self.assertEqual(message.from_email, "invites@omnidesk.example")
+        self.assertIn(self.organization.name, message.body)
+        invitation = Invitation.objects.get(pk=response.data["id"])
+        self.assertIn(invitation.expires_at.isoformat(), message.body)
+        url = next(word for word in message.body.split() if word.startswith("https://"))
+        parsed = urlsplit(url)
+        self.assertEqual(parsed.netloc, "omnidesk.example")
+        self.assertEqual(parse_qs(parsed.query)["token"], [response.data["token"]])
+        public_client = APIClient()
+        preview = public_client.get(parsed.path + "?" + parsed.query)
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(preview["Cache-Control"], "no-store")
+        self.assertEqual(preview["Referrer-Policy"], "no-referrer")
+        self.assertNotIn("token", preview.data)
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.status, Invitation.Status.PENDING)
+        self.assertEqual(public_client.get(parsed.path, {"token": "invalid"}).status_code, 400)
+
+    def test_delivery_failure_rolls_back_invitation_and_allows_retry(self):
+        for outcome in ({"side_effect": RuntimeError("private SMTP details")}, {"return_value": 0}):
+            with patch("apps.invitations.services.send_mail", **outcome):
+                response = self.client.post(self.url, self.payload, format="json")
+            self.assertEqual(response.status_code, 503)
+            self.assertNotIn("private", str(response.data))
+            self.assertFalse(Invitation.objects.exists())
+        self.assertEqual(self.client.post(self.url, self.payload, format="json").status_code, 201)
 
     def test_create_list_and_idempotent_cancel(self):
         response = self.client.post(self.url, self.payload, format="json")

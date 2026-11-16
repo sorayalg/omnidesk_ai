@@ -1,17 +1,43 @@
 import secrets
 from datetime import timedelta
 from hashlib import sha256
+from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.mail import send_mail
 from django.db import IntegrityError, transaction
+from django.urls import reverse
 from django.utils import timezone
 
 from apps.accounts.models import CustomUser
 from apps.organizations.models import Organization
 from apps.subscriptions.models import Subscription
 from .models import Invitation
+
+
+class InvitationDeliveryError(Exception):
+    pass
+
+
+def send_invitation_email(invitation, token):
+    url = settings.PUBLIC_BASE_URL.rstrip("/") + reverse("invitations:accept")
+    url += "?" + urlencode({"token": token})
+    try:
+        delivered = send_mail(
+            "Your OmniDesk AI invitation",
+            f"You have been invited to join {invitation.organization.name}.\n\n"
+            f"Review your invitation: {url}\n\n"
+            f"Expires at: {invitation.expires_at.isoformat()}\n\n"
+            "If you did not expect this invitation, you can ignore this email.",
+            settings.DEFAULT_FROM_EMAIL, [invitation.email], fail_silently=False,
+        )
+        if delivered != 1:
+            raise InvitationDeliveryError("Invitation email was not sent.")
+    except Exception:
+        # Do not expose SMTP errors that could contain recipient or token data.
+        raise InvitationDeliveryError("Invitation email delivery unavailable.") from None
 
 
 def _authorized_organization(actor):
@@ -56,6 +82,8 @@ def create_invitation(*, actor, email, role):
     )
     invitation.full_clean(exclude=["created_at"])
     invitation.save()
+    # Match signup delivery: failure rolls back creation so the admin can retry.
+    send_invitation_email(invitation, token)
     # Return the bearer token once; never persist or log it in plaintext.
     return invitation, token
 

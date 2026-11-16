@@ -18,6 +18,7 @@ from django.contrib import admin
 from django.urls import include, path
 
 urlpatterns = [
+    path("api/invitations/", include("apps.invitations.urls")),
     path("api/accounts/", include("apps.accounts.urls")),
     path('admin/', admin.site.urls),
 ]

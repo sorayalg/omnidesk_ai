@@ -5,12 +5,111 @@ from unittest.mock import patch
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.test import TestCase
 from django.utils import timezone
+from django.urls import reverse
+from rest_framework.test import APIClient
 
 from apps.accounts.models import CustomUser
 from apps.organizations.models import Organization
 from apps.subscriptions.models import Subscription
 from .models import Invitation
 from .services import cancel_invitation, create_invitation, invitation_for_token
+
+
+class InvitationAPITests(TestCase):
+    def setUp(self):
+        InvitationTests.setUp(self)
+        self.client = APIClient()
+        self.client.force_login(self.admin)
+        self.url = reverse("invitations:list-create")
+        self.payload = {"email": " Agent@EXAMPLE.COM ", "role": "agent"}
+
+    def cancel_url(self, pk):
+        return reverse("invitations:cancel", args=[pk])
+
+    def test_create_list_and_idempotent_cancel(self):
+        response = self.client.post(self.url, self.payload, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response["Cache-Control"], "no-store")
+        invitation = invitation_for_token(response.data["token"])
+        self.assertEqual(invitation.organization, self.organization)
+        self.assertEqual(response.data["email"], "agent@example.com")
+        listing = self.client.get(self.url)
+        self.assertEqual(listing.status_code, 200)
+        self.assertEqual(listing.data["count"], 1)
+        self.assertNotIn("token", listing.data["results"][0])
+        self.assertNotIn("token_hash", listing.data["results"][0])
+        for _ in range(2):
+            canceled = self.client.post(self.cancel_url(invitation.pk), {}, format="json")
+            self.assertEqual(canceled.status_code, 200)
+            self.assertEqual(canceled.data["status"], "canceled")
+            self.assertNotIn("token_hash", canceled.data)
+
+    def test_invalid_inputs_and_duplicate_are_bad_requests(self):
+        for payload in (
+            {}, {"email": "invalid", "role": "agent"},
+            {**self.payload, "role": "superuser"},
+            {**self.payload, "organization": self.organization.pk},
+            {**self.payload, "token_hash": "forged"},
+            {**self.payload, "email": self.admin.email},
+        ):
+            with self.subTest(payload=payload):
+                self.assertEqual(self.client.post(self.url, payload, format="json").status_code, 400)
+        self.assertFalse(Invitation.objects.exists())
+        self.assertEqual(self.client.post(self.url, self.payload, format="json").status_code, 201)
+        self.assertEqual(self.client.post(self.url, self.payload, format="json").status_code, 400)
+        self.assertEqual(Invitation.objects.count(), 1)
+
+    def test_list_and_cancel_are_scoped_to_organization(self):
+        invitation, _ = create_invitation(actor=self.admin, email="invitee@example.com", role="agent")
+        other = Organization.objects.create(name="Beta", is_active=True)
+        CustomUser.objects.filter(pk=self.admin.pk).update(organization=other)
+        Subscription.objects.create(
+            organization=other, starts_at=self.subscription.starts_at, ends_at=self.subscription.ends_at,
+        )
+        self.assertEqual(self.client.get(self.url).data["count"], 0)
+        foreign = self.client.post(self.cancel_url(invitation.pk), {}, format="json")
+        missing = self.client.post(self.cancel_url(invitation.pk + 1000), {}, format="json")
+        self.assertEqual(foreign.status_code, 400)
+        self.assertEqual(foreign.data, missing.data)
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.status, Invitation.Status.PENDING)
+
+    def assert_access_denied(self):
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+        self.assertEqual(self.client.post(self.url, self.payload, format="json").status_code, 403)
+        self.assertEqual(self.client.post(self.cancel_url(1), {}, format="json").status_code, 403)
+
+    def test_anonymous_and_non_admin_users_are_denied(self):
+        self.client.logout()
+        self.assert_access_denied()
+        self.client.force_login(self.admin)
+        for role in ("agent", "manager"):
+            CustomUser.objects.filter(pk=self.admin.pk).update(role=role)
+            self.assert_access_denied()
+
+    def test_unverified_inactive_and_unsubscribed_users_are_denied(self):
+        for changes in ({"email_verified_at": None, "is_active": False}, {"is_active": False}):
+            CustomUser.objects.filter(pk=self.admin.pk).update(**changes)
+            self.assert_access_denied()
+            CustomUser.objects.filter(pk=self.admin.pk).update(is_active=True, email_verified_at=timezone.now())
+        self.organization.is_active = False
+        self.organization.save()
+        self.assert_access_denied()
+        self.organization.is_active = True
+        self.organization.save()
+        self.subscription.status = Subscription.Status.CANCELED
+        self.subscription.save()
+        self.assert_access_denied()
+
+    def test_session_mutations_require_csrf(self):
+        client = APIClient(enforce_csrf_checks=True)
+        client.force_login(self.admin)
+        invitation, _ = create_invitation(actor=self.admin, email="existing@example.com", role="agent")
+        self.assertEqual(client.post(self.url, self.payload, format="json").status_code, 403)
+        self.assertEqual(client.post(self.cancel_url(invitation.pk), {}, format="json").status_code, 403)
+        token = client.get(reverse("accounts:csrf")).data["csrf_token"]
+        self.assertEqual(client.post(self.url, self.payload, format="json", HTTP_X_CSRFTOKEN=token).status_code, 201)
+        self.assertEqual(client.post(self.cancel_url(invitation.pk), {}, format="json", HTTP_X_CSRFTOKEN=token).status_code, 200)
 
 
 class InvitationTests(TestCase):

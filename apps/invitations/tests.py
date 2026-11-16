@@ -12,7 +12,70 @@ from apps.accounts.models import CustomUser
 from apps.organizations.models import Organization
 from apps.subscriptions.models import Subscription
 from .models import Invitation
-from .services import cancel_invitation, create_invitation, invitation_for_token
+from .services import accept_invitation, cancel_invitation, create_invitation, invitation_for_token
+
+
+class InvitationAcceptanceTests(TestCase):
+    def setUp(self):
+        InvitationTests.setUp(self)
+        self.invitation, token = create_invitation(actor=self.admin, email="member@example.com", role="manager")
+        self.data = {"token": token, "first_name": "New", "last_name": "Member", "password": "Unique-strong-827!"}
+
+    def test_public_acceptance_creates_bound_verified_account_without_session(self):
+        client = APIClient()
+        response = client.post(reverse("invitations:accept"), self.data, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        user = CustomUser.objects.get(email=self.invitation.email)
+        self.assertEqual((user.organization_id, user.role), (self.organization.pk, "manager"))
+        self.assertTrue(user.is_active)
+        self.assertIsNotNone(user.email_verified_at)
+        self.assertTrue(user.check_password(self.data["password"]))
+        self.assertFalse(user.is_staff or user.is_superuser)
+        self.assertNotIn("_auth_user_id", client.session)
+        self.invitation.refresh_from_db()
+        self.assertEqual(self.invitation.status, Invitation.Status.ACCEPTED)
+        with self.assertRaises(ValidationError):
+            accept_invitation(**self.data)
+        cancel_invitation(actor=self.admin, invitation_id=self.invitation.pk)
+        self.invitation.refresh_from_db()
+        self.assertEqual(self.invitation.status, Invitation.Status.ACCEPTED)
+
+    def test_invalid_password_and_existing_account_leave_invitation_pending(self):
+        with self.assertRaises(ValidationError):
+            accept_invitation(**{**self.data, "password": "123"})
+        self.assertFalse(CustomUser.objects.filter(email=self.invitation.email).exists())
+        CustomUser.objects.create_user(self.invitation.email, organization=self.organization, role="agent")
+        with self.assertRaises(ValidationError):
+            accept_invitation(**self.data)
+        self.invitation.refresh_from_db()
+        self.assertEqual(self.invitation.status, Invitation.Status.PENDING)
+
+    def test_expired_canceled_and_ineligible_organization_are_rejected(self):
+        with patch("apps.invitations.services.timezone.now", return_value=self.invitation.expires_at):
+            with self.assertRaises(ValidationError):
+                accept_invitation(**self.data)
+        self.organization.is_active = False
+        self.organization.save()
+        with self.assertRaises(ValidationError):
+            accept_invitation(**self.data)
+        self.organization.is_active = True
+        self.organization.save()
+        self.subscription.status = Subscription.Status.CANCELED
+        self.subscription.save()
+        with self.assertRaises(ValidationError):
+            accept_invitation(**self.data)
+        self.invitation.status = Invitation.Status.CANCELED
+        self.invitation.save()
+        with self.assertRaises(ValidationError):
+            accept_invitation(**self.data)
+        self.assertFalse(CustomUser.objects.filter(email=self.invitation.email).exists())
+
+    def test_api_rejects_invalid_token_and_client_supplied_privileges(self):
+        client = APIClient()
+        for changes in ({"token": "invalid"}, {"role": "admin"}, {"email": "other@example.com"}, {"organization": self.organization.pk}):
+            response = client.post(reverse("invitations:accept"), {**self.data, **changes}, format="json")
+            self.assertEqual(response.status_code, 400)
+        self.assertFalse(CustomUser.objects.filter(email=self.invitation.email).exists())
 
 
 class InvitationAPITests(TestCase):

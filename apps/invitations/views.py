@@ -1,14 +1,38 @@
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.utils.decorators import method_decorator
+from django.views.decorators.debug import sensitive_post_parameters
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
+from rest_framework.throttling import AnonRateThrottle
 
 from apps.accounts.permissions import HasActiveOrganization
-from apps.accounts.views import SessionAccountView
+from apps.accounts.views import PublicOnboardingView, SessionAccountView
 from .models import Invitation
-from .serializers import CreateInvitationSerializer, InvitationSerializer
-from .services import cancel_invitation, create_invitation
+from .serializers import AcceptInvitationSerializer, CreateInvitationSerializer, InvitationSerializer
+from .services import accept_invitation, cancel_invitation, create_invitation
+
+
+class AcceptInvitationThrottle(AnonRateThrottle):
+    scope = "invitation_accept"
+    rate = "10/min"
+
+
+@method_decorator(sensitive_post_parameters("password", "token"), name="dispatch")
+class InvitationAcceptView(PublicOnboardingView):
+    throttle_classes = [AcceptInvitationThrottle]
+
+    def post(self, request):
+        serializer = AcceptInvitationSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            accept_invitation(**serializer.validated_data)
+        except DjangoValidationError:
+            raise ValidationError({"detail": "Unable to accept invitation. Check the token and account details, including password requirements."}) from None
+        response = Response({"detail": "Account created. You can now log in."}, status=status.HTTP_201_CREATED)
+        response["Cache-Control"] = "no-store"
+        return response
 
 
 class IsOrganizationAdmin(HasActiveOrganization):

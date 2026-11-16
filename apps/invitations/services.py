@@ -3,8 +3,9 @@ from datetime import timedelta
 from hashlib import sha256
 
 from django.conf import settings
+from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from apps.accounts.models import CustomUser
@@ -84,3 +85,31 @@ def invitation_for_token(token):
         )
     except Invitation.DoesNotExist:
         raise ValidationError("Invalid or expired invitation.") from None
+
+
+@transaction.atomic
+def accept_invitation(*, token, first_name, last_name, password):
+    invitation = invitation_for_token(token)
+    # Use the same lock order as create/cancel; recheck the token after waiting.
+    organization = Organization.objects.select_for_update().get(pk=invitation.organization_id)
+    invitation = Invitation.objects.select_for_update().get(pk=invitation.pk)
+    if not invitation.is_pending:
+        raise ValidationError("Invalid or expired invitation.")
+    if not organization.is_active or not Subscription.objects.valid().filter(organization=organization).exists():
+        raise ValidationError("An active organization and valid subscription are required.")
+    user = CustomUser(
+        email=invitation.email, organization=organization, role=invitation.role,
+        first_name=first_name, last_name=last_name,
+        is_active=True, email_verified_at=timezone.now(),
+    )
+    validate_password(password, user)
+    user.set_password(password)
+    user.full_clean()
+    try:
+        with transaction.atomic():
+            user.save()
+    except IntegrityError:
+        raise ValidationError("Unable to accept this invitation.") from None
+    invitation.status = Invitation.Status.ACCEPTED
+    invitation.save(update_fields=["status"])
+    return user

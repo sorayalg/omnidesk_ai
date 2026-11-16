@@ -10,6 +10,7 @@ class Invitation(models.Model):
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"
         CANCELED = "canceled", "Canceled"
+        ACCEPTED = "accepted", "Accepted"
 
     organization = models.ForeignKey(
         "organizations.Organization", on_delete=models.PROTECT, related_name="invitations",
@@ -36,7 +37,7 @@ class Invitation(models.Model):
                 condition=models.Q(role__in=CustomUser.Role.values), name="invitations_valid_role",
             ),
             models.CheckConstraint(
-                condition=models.Q(status__in=["pending", "canceled"]), name="invitations_valid_status",
+                condition=models.Q(status__in=["pending", "canceled", "accepted"]), name="invitations_valid_status",
             ),
             models.CheckConstraint(
                 condition=models.Q(expires_at__gt=models.F("created_at")),

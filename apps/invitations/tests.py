@@ -125,6 +125,39 @@ class InvitationAPITests(TestCase):
             self.assertFalse(Invitation.objects.exists())
         self.assertEqual(self.client.post(self.url, self.payload, format="json").status_code, 201)
 
+    def test_email_invitation_acceptance_and_session_login(self):
+        admin_client = APIClient(enforce_csrf_checks=True)
+        admin_client.force_login(self.admin)
+        csrf = admin_client.get(reverse("accounts:csrf")).data["csrf_token"]
+        created = admin_client.post(self.url, self.payload, format="json", HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(created.status_code, 201, created.data)
+        link = next(word for word in mail.outbox[-1].body.split() if word.startswith("http"))
+        parsed = urlsplit(link)
+        token = parse_qs(parsed.query)["token"][0]
+        member = APIClient(enforce_csrf_checks=True)
+        preview = member.get(parsed.path + "?" + parsed.query)
+        self.assertEqual(preview.status_code, 200, preview.data)
+        payload = {"token": token, "first_name": "New", "last_name": "Agent", "password": "Unique-strong-827!"}
+        accepted = member.post(reverse("invitations:accept"), payload, format="json")
+        self.assertEqual(accepted.status_code, 201, accepted.data)
+        self.assertNotIn("_auth_user_id", member.session)
+        self.assertEqual(member.post(reverse("invitations:accept"), payload, format="json").status_code, 400)
+        credentials = {"email": "agent@example.com", "password": payload["password"]}
+        self.assertEqual(member.post(reverse("accounts:login"), credentials, format="json").status_code, 403)
+        csrf = member.get(reverse("accounts:csrf")).data["csrf_token"]
+        logged_in = member.post(reverse("accounts:login"), credentials, format="json", HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(logged_in.status_code, 200, logged_in.data)
+        account = member.get(reverse("accounts:me"))
+        self.assertEqual(account.status_code, 200, account.data)
+        self.assertEqual(account.data["email"], credentials["email"])
+        self.assertEqual(account.data["role"], "agent")
+        self.assertEqual(account.data["organization"]["id"], str(self.organization.public_id))
+        self.assertTrue(account.data["can_access_workspace"])
+        self.assertEqual(member.get(self.url).status_code, 403)
+        logged_out = member.post(reverse("accounts:logout"), {}, format="json", HTTP_X_CSRFTOKEN=logged_in.data["csrf_token"])
+        self.assertEqual(logged_out.status_code, 204)
+        self.assertEqual(member.get(reverse("accounts:me")).status_code, 403)
+
     def test_create_list_and_idempotent_cancel(self):
         response = self.client.post(self.url, self.payload, format="json")
         self.assertEqual(response.status_code, 201, response.data)

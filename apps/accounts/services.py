@@ -6,6 +6,7 @@ from django.core.mail import send_mail
 from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.translation import gettext as _
 from urllib.parse import urlencode
 
 from apps.organizations.models import Organization
@@ -29,16 +30,15 @@ def verification_user(token, *, lock=False):
             email_verified_at__isnull=True, organization__isnull=False,
         )
     except (signing.BadSignature, CustomUser.DoesNotExist, KeyError, TypeError, ValueError):
-        raise ValidationError("لینک تأیید نامعتبر، منقضی یا قبلاً استفاده شده است.") from None
+        raise ValidationError(_("Verification link is invalid, expired, or already used.")) from None
 
 
 def send_verification_email(user):
     path = reverse("accounts:verify-email")
     url = settings.PUBLIC_BASE_URL.rstrip("/") + path + "?" + urlencode({"token": verification_token(user)})
     send_mail(
-        "تأیید ایمیل OmniDesk AI",
-        "لینک بررسی تأیید ایمیل شما:\n\n"
-        + url + "\n\nاگر شما ثبت‌نام نکرده‌اید، این پیام را نادیده بگیرید.",
+        _("Verify your OmniDesk AI email"),
+        _("Preview your email verification link:\n\n%(url)s\n\nIf you did not sign up, ignore this message.") % {"url": url},
         settings.DEFAULT_FROM_EMAIL, [user.email], fail_silently=False,
     )
 

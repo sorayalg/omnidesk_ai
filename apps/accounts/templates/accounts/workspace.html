@@ -1,0 +1,18 @@
+{% extends 'accounts/base.html' %}
+{% load i18n %}
+{% block title %}{% translate "My account | OmniDesk" %}{% endblock %}
+{% block content %}
+<section class="card workspace" id="account" data-me-url="{% url 'accounts:me' %}" data-csrf-url="{% url 'accounts:csrf' %}" data-logout-url="{% url 'accounts:logout' %}" data-login-url="{% url 'login' %}">
+  <span class="eyebrow">{% translate "Your workspace" %}</span>
+  <h1 id="welcome">{% translate "Welcome" %}</h1>
+  <p id="loading" role="status">{% translate "Loading your account..." %}</p>
+  <p id="message" class="message" role="alert" hidden></p>
+  <dl id="account-details" hidden>
+    <dt>{% translate "Email" %}</dt><dd id="account-email" dir="ltr"></dd>
+    <dt>{% translate "Organization" %}</dt><dd id="account-organization"></dd>
+    <dt>{% translate "Your role" %}</dt><dd id="account-role"></dd>
+    <dt>{% translate "Workspace access" %}</dt><dd id="account-access"></dd>
+  </dl>
+  <button class="secondary" id="logout-button" type="button">{% translate "Sign out" %}</button>
+</section>
+{% endblock %}

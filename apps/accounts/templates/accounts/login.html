@@ -1,0 +1,32 @@
+{% extends 'accounts/base.html' %}
+{% load i18n %}
+{% block title %}{% translate "Sign in | OmniDesk" %}{% endblock %}
+{% block content %}
+<section class="login-layout">
+  <div class="intro">
+    <span class="eyebrow">{% translate "It all starts here" %}</span>
+    <h1>{% translate "Your team." %}<br>{% translate "One shared space." %}</h1>
+    <p>{% translate "Sign in to your account and keep moving forward with your team." %}</p>
+    <div class="intro-note"><span class="note-line"></span>{% translate "Together, from idea to done" %}</div>
+  </div>
+  <section class="card" aria-labelledby="login-title">
+    <span class="eyebrow">{% translate "Welcome back" %}</span>
+    <h2 id="login-title">{% translate "Sign in to your account" %}</h2>
+    <p class="muted">{% translate "Enter your work email and password to continue." %}</p>
+    <form id="login-form" method="post" action="{% url 'accounts:login' %}"
+          data-csrf-url="{% url 'accounts:csrf' %}" data-login-url="{% url 'accounts:login' %}" data-success-url="{% url 'workspace' %}">
+      <label for="email">{% translate "Work email" %}</label>
+      <input id="email" name="email" type="email" autocomplete="username" placeholder="you@company.com" maxlength="254" required dir="ltr" autocapitalize="none" spellcheck="false">
+      <label for="password">{% translate "Password" %}</label>
+      <div class="password-field">
+        <input id="password" name="password" type="password" autocomplete="current-password" maxlength="1024" required dir="ltr">
+        <button id="toggle-password" type="button" aria-controls="password" aria-pressed="false">{% translate "Show" %}</button>
+      </div>
+      <p id="message" class="message" role="alert" aria-live="polite" hidden></p>
+      <button class="primary" id="submit-button" type="submit">{% translate "Sign in" %}</button>
+    </form>
+    <noscript><p class="message">{% translate "Enable JavaScript in your browser to sign in." %}</p></noscript>
+    <p class="form-note">{% translate "Need an account? Ask your organization administrator for an invitation." %}</p>
+  </section>
+</section>
+{% endblock %}

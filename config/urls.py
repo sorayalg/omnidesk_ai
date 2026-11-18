@@ -16,8 +16,13 @@ Including another URLconf
 """
 from django.contrib import admin
 from django.urls import include, path
+from apps.accounts import pages
+from django.views.i18n import JavaScriptCatalog
 
 urlpatterns = [
+    path("jsi18n/", JavaScriptCatalog.as_view(packages=["apps.accounts"]), name="javascript-catalog"),
+    path("", pages.workspace_page, name="workspace"),
+    path("login/", pages.login_page, name="login"),
     path("api/invitations/", include("apps.invitations.urls")),
     path("api/accounts/", include("apps.accounts.urls")),
     path('admin/', admin.site.urls),

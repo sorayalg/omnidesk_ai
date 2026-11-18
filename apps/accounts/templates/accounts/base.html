@@ -1,0 +1,22 @@
+{% load static i18n %}
+{% get_current_language as LANGUAGE_CODE %}
+{% get_current_language_bidi as LANGUAGE_BIDI %}
+<!doctype html>
+<html lang="{{ LANGUAGE_CODE }}" dir="{{ LANGUAGE_BIDI|yesno:'rtl,ltr' }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}OmniDesk{% endblock %}</title>
+  <link rel="stylesheet" href="{% static 'accounts/account.css' %}">
+  <script src="{% url 'javascript-catalog' %}" defer></script>
+  <script src="{% static 'accounts/account.js' %}" defer></script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="{% url 'workspace' %}" dir="ltr"><span class="brand-mark">O</span> OmniDesk <small>AI</small></a>
+    <span>{% translate "Your team's workspace" %}</span>
+  </header>
+  <main>{% block content %}{% endblock %}</main>
+  <footer>{% translate "OmniDesk - A shared space for great work" %}</footer>
+</body>
+</html>

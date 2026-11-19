@@ -6,17 +6,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" type="image/png" href="{% static 'accounts/images/omnidesk-logo.png' %}">
   <title>{% block title %}OmniDesk{% endblock %}</title>
   <link rel="stylesheet" href="{% static 'accounts/account.css' %}">
   <script src="{% url 'javascript-catalog' %}" defer></script>
   <script src="{% static 'accounts/account.js' %}" defer></script>
+  {% block extra_head %}{% endblock %}
 </head>
-<body>
+<body class="{% block body_class %}{% endblock %}">
+  {% block header %}
   <header>
-    <a class="brand" href="{% url 'workspace' %}" dir="ltr"><span class="brand-mark">O</span> OmniDesk <small>AI</small></a>
+    <a class="brand" href="{% url 'workspace' %}" dir="ltr"><img class="brand-logo" src="{% static 'accounts/images/omnidesk-logo.png' %}" alt="" width="38" height="38"> OmniDesk <small>AI</small></a>
     <span>{% translate "Your team's workspace" %}</span>
   </header>
+  {% endblock %}
   <main>{% block content %}{% endblock %}</main>
-  <footer>{% translate "OmniDesk - A shared space for great work" %}</footer>
+  {% block footer %}<footer>{% translate "OmniDesk - A shared space for great work" %}</footer>{% endblock %}
 </body>
 </html>

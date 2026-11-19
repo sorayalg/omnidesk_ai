@@ -1,0 +1,52 @@
+{% extends 'accounts/base.html' %}
+{% load static i18n %}
+{% block title %}{% translate "Admin dashboard | OmniDesk" %}{% endblock %}
+{% block body_class %}dashboard-body{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'accounts/dashboard.css' %}">
+<script src="{% static 'accounts/dashboard.js' %}" defer></script>
+{% endblock %}
+{% block header %}{% endblock %}
+{% block footer %}{% endblock %}
+{% block content %}
+<div class="dashboard-shell" id="dashboard" data-me-url="{% url 'accounts:me' %}" data-csrf-url="{% url 'accounts:csrf' %}" data-logout-url="{% url 'accounts:logout' %}" data-login-url="{% url 'login' %}" data-invitations-url="{% url 'invitations:list-create' %}">
+  <a class="skip-link" href="#dashboard-content">{% translate "Skip to content" %}</a>
+  <aside class="sidebar" aria-label="{% translate 'Workspace navigation' %}">
+    <a class="brand" href="{% url 'dashboard' %}"><img class="brand-logo" src="{% static 'accounts/images/omnidesk-logo.png' %}" width="40" height="40" alt="">OmniDesk <small>AI</small></a>
+    <div class="workspace-switch"><span class="workspace-icon" aria-hidden="true">O</span><div><strong id="sidebar-organization">{% translate "Your organization" %}</strong><span>{% translate "Organization workspace" %}</span></div></div>
+    <span class="nav-label">{% translate "WORKSPACE" %}</span>
+    <nav>
+      <a class="nav-link active" href="#overview" aria-current="page"><span aria-hidden="true">&#9638;</span>{% translate "Overview" %}</a>
+      <a class="nav-link" href="#invitations"><span aria-hidden="true">&#9993;</span>{% translate "Team invitations" %}</a>
+      <a class="nav-link" href="#organization"><span aria-hidden="true">&#9671;</span>{% translate "Organization" %}</a>
+    </nav>
+    <div class="sidebar-bottom"><div class="sidebar-note"><span class="eyebrow">{% translate "Better, together." %}</span><p>{% translate "Bring your people into one shared workspace." %}</p></div><div class="profile"><span class="avatar" id="profile-initials" aria-hidden="true">O</span><div><strong id="profile-name">{% translate "Your account" %}</strong><span>{% translate "Organization administrator" %}</span></div></div><button class="signout" id="dashboard-logout" type="button">{% translate "Sign out" %}</button></div>
+  </aside>
+  <div class="dashboard-main" id="dashboard-content">
+    <div class="topbar"><span>{% translate "Workspace" %}<span class="breadcrumb-divider">/</span><strong>{% translate "Overview" %}</strong></span><span class="admin-label">{% translate "Admin console" %}</span></div>
+    <div class="dashboard-content">
+      <p id="dashboard-loading" role="status">{% translate "Loading your workspace..." %}</p>
+      <p id="dashboard-error" class="message" role="alert" hidden></p>
+      <p id="dashboard-notice" class="notice" role="status" hidden></p>
+      <section id="overview" class="page-heading"><div><span class="eyebrow">{% translate "YOUR WORKSPACE, AT A GLANCE" %}</span><h1 id="dashboard-welcome">{% translate "Welcome back" %}</h1><p>{% translate "A little overview. A stronger team. Everything starts here." %}</p></div><button class="primary compact" type="button" data-open-invite disabled><span aria-hidden="true">+</span> {% translate "Invite a teammate" %}</button></section>
+      <section class="welcome-panel"><div><span class="hero-kicker">{% translate "MADE FOR TEAMWORK" %}</span><h2>{% translate "Great work starts with" %}<br>{% translate "the right people." %}</h2><p>{% translate "Give your team a place to connect, collaborate, and move forward together." %}</p><button class="hero-button" type="button" data-open-invite disabled>{% translate "Build your team" %}</button></div><div class="hero-art" aria-hidden="true"><div class="hero-ring"></div><div class="logo-tile"><img src="{% static 'accounts/images/omnidesk-logo.png' %}" width="130" height="130" alt=""></div><span class="art-tag tag-one">{% translate "One workspace" %}</span><span class="art-tag tag-two">{% translate "Endless possibilities" %}</span></div></section>
+      <section class="summary-grid" aria-label="{% translate 'Workspace summary' %}">
+        <article class="summary-card"><span class="summary-icon" aria-hidden="true">&#9671;</span><span class="summary-label">{% translate "Organization" %}</span><strong id="summary-organization">—</strong><span id="organization-state" class="summary-detail">{% translate "Loading..." %}</span></article>
+        <article class="summary-card"><span class="summary-icon" aria-hidden="true">&#10003;</span><span class="summary-label">{% translate "Workspace access" %}</span><strong id="summary-access">—</strong><span id="subscription-detail" class="summary-detail">{% translate "Loading..." %}</span></article>
+        <article class="summary-card"><span class="summary-icon" aria-hidden="true">&#9993;</span><span class="summary-label">{% translate "Total invitations" %}</span><strong id="invitation-count">—</strong><span class="summary-detail">{% translate "All invitation statuses" %}</span></article>
+      </section>
+      <section class="panel invitations-panel" id="invitations" aria-labelledby="invitations-title">
+        <div class="panel-heading"><div><h2 id="invitations-title">{% translate "Team invitations" %}</h2><p>{% translate "Invite people to your organization and follow their invitation status." %}</p></div><button class="secondary compact" type="button" id="refresh-invitations" disabled>{% translate "Refresh" %}</button></div>
+        <p id="invitation-loading" class="table-state" role="status" hidden>{% translate "Loading invitations..." %}</p>
+        <p id="invitation-error" class="message inset-message" role="alert" hidden></p>
+        <div id="invitation-empty" class="empty-state" hidden><span class="empty-icon" aria-hidden="true">&#9993;</span><h3>{% translate "Your team starts here" %}</h3><p>{% translate "No invitations yet. Invite your first teammate to get things moving." %}</p><button class="secondary compact" data-open-invite disabled type="button">{% translate "Send your first invitation" %}</button></div>
+        <div class="table-scroll" id="invitation-table-wrapper" hidden><table><caption class="sr-only">{% translate "Organization invitations" %}</caption><thead><tr><th scope="col">{% translate "Email address" %}</th><th scope="col">{% translate "Role" %}</th><th scope="col">{% translate "Status" %}</th><th scope="col">{% translate "Expires" %}</th><th scope="col">{% translate "Action" %}</th></tr></thead><tbody id="invitation-rows"></tbody></table></div>
+        <div class="table-footer" id="invitation-pagination" hidden><span id="invitation-page" aria-live="polite"></span><div><button class="pagination-button" type="button" id="previous-page" disabled>{% translate "Previous" %}</button><button class="pagination-button" type="button" id="next-page" disabled>{% translate "Next" %}</button></div></div>
+      </section>
+      <section class="panel organization-panel" id="organization"><div><span class="eyebrow">{% translate "ORGANIZATION DETAILS" %}</span><h2>{% translate "A space that belongs to your team" %}</h2><p>{% translate "Your account and organization details, all in one place." %}</p></div><dl><dt>{% translate "Administrator" %}</dt><dd id="detail-name">—</dd><dt>{% translate "Email" %}</dt><dd id="detail-email">—</dd><dt>{% translate "Organization" %}</dt><dd id="detail-organization">—</dd><dt>{% translate "Subscription" %}</dt><dd id="detail-subscription">—</dd></dl></section>
+      <div class="dashboard-footer"><span>OmniDesk AI</span><span>{% translate "A shared space for great work." %}</span></div>
+    </div>
+  </div>
+  <dialog id="invite-dialog" aria-labelledby="invite-title"><div class="dialog-heading"><span class="eyebrow">{% translate "GROW YOUR TEAM" %}</span><button type="button" id="close-invite" class="close-button" aria-label="{% translate 'Close invitation form' %}">&times;</button></div><h2 id="invite-title">{% translate "Invite a teammate" %}</h2><p class="muted">{% translate "They will receive an email with a link to create their account." %}</p><form id="invite-form" method="post" action="{% url 'invitations:list-create' %}"><label for="invite-email">{% translate "Work email" %}</label><input id="invite-email" name="email" type="email" autocomplete="email" maxlength="254" placeholder="teammate@company.com" required><label for="invite-role">{% translate "Role" %}</label><select id="invite-role" name="role" required><option value="agent">{% translate "Agent" %}</option><option value="manager">{% translate "Manager" %}</option><option value="admin">{% translate "Administrator" %}</option></select><p class="field-help">{% translate "Administrators can invite people and manage organization access." %}</p><p id="invite-form-error" class="message" role="alert" hidden></p><button class="primary" id="send-invite" type="submit">{% translate "Send invitation" %}</button></form></dialog>
+</div>
+{% endblock %}

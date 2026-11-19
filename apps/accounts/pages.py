@@ -1,4 +1,5 @@
 from django.shortcuts import redirect, render
+from django.core.exceptions import PermissionDenied
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
@@ -27,4 +28,25 @@ def login_page(request):
 def workspace_page(request):
     if not request.user.is_authenticated:
         return redirect("login")
+    if is_organization_admin(request.user):
+        return redirect("dashboard")
     return render_account_page(request, "accounts/workspace.html")
+
+
+def is_organization_admin(user):
+    return (
+        user.is_authenticated and user.is_active
+        and user.account_type == user.AccountType.ORGANIZATION
+        and user.organization_id is not None and user.email_verified_at is not None
+        and user.role == user.Role.ADMIN and not user.is_staff and not user.is_superuser
+    )
+
+
+@never_cache
+@require_GET
+def dashboard_page(request):
+    if not request.user.is_authenticated:
+        return redirect("login")
+    if not is_organization_admin(request.user):
+        raise PermissionDenied
+    return render_account_page(request, "accounts/dashboard.html")

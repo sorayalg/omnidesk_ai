@@ -3,7 +3,11 @@ name: omnidesk
 
 services:
   web:
-    build: .
+    build:
+      context: .
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:22-alpine}
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.13-slim}
     command: python manage.py runserver 0.0.0.0:8000
     init: true
     volumes:
@@ -13,10 +17,27 @@ services:
     env_file:
       - .env
     depends_on:
+      frontend:
+        condition: service_healthy
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
+
+  frontend:
+    image: ${NODE_IMAGE:-node:22-alpine}
+    working_dir: /app/frontend
+    command: sh -c "npm ci && npm run watch"
+    init: true
+    volumes:
+      - .:/app
+      - frontend_node_modules:/app/frontend/node_modules
+    healthcheck:
+      test: ["CMD", "node", "-e", "const fs=require('fs');const p='../apps/accounts/static/accounts/frontend/';const m=JSON.parse(fs.readFileSync(p+'.vite/manifest.json'));fs.accessSync(p+m['src/main.jsx'].file)"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
 
   db:
     image: postgres:16-alpine
@@ -46,3 +67,4 @@ services:
 
 volumes:
   postgres_data:
+  frontend_node_modules:

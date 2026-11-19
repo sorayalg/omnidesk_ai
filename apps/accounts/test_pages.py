@@ -4,20 +4,34 @@ from django.urls import reverse
 from .models import CustomUser
 from apps.organizations.models import Organization
 from django.utils import timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 
 class AccountPageTests(TestCase):
+    def test_missing_build_returns_safe_error(self):
+        with TemporaryDirectory() as directory:
+            with self.settings(FRONTEND_BUILD_DIR=Path(directory)):
+                response = self.client.get(reverse("login"))
+        self.assertEqual(response.status_code, 503)
+        self.assertContains(response, "Frontend assets are unavailable", status_code=503)
+        self.assertNotContains(response, directory, status_code=503)
+        self.assertIn("no-store", response["Cache-Control"])
+        self.assertIn("script-src 'self'", response["Content-Security-Policy"])
+
     def test_public_login_renders_api_endpoints_and_assets(self):
         response = self.client.get(reverse("login"))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, reverse("accounts:login"))
         self.assertContains(response, reverse("accounts:csrf"))
-        self.assertContains(response, "accounts/account.js")
+        self.assertContains(response, "accounts/frontend/assets/main-")
         self.assertContains(response, "accounts/images/omnidesk-logo.png")
         self.assertIn("no-store", response["Cache-Control"])
         self.assertContains(response, 'lang="en" dir="ltr"')
-        self.assertContains(response, "Sign in to your account")
-        self.assertContains(response, 'method="post"')
+        self.assertContains(response, "Sign in | OmniDesk")
+        self.assertContains(response, 'type="module"')
+        self.assertEqual(response.context["app_config"]["page"], "login")
+        self.assertNotContains(response, "accounts/account.js")
         self.assertContains(response, reverse("javascript-catalog"))
         self.assertEqual(response["Referrer-Policy"], "no-referrer")
         self.assertIn("script-src 'self'", response["Content-Security-Policy"])
@@ -27,7 +41,7 @@ class AccountPageTests(TestCase):
     def test_unsupported_language_keeps_english_default(self):
         response = self.client.get(reverse("login"), HTTP_ACCEPT_LANGUAGE="fa")
         self.assertContains(response, 'lang="en" dir="ltr"')
-        self.assertContains(response, "Sign in to your account")
+        self.assertContains(response, "Sign in | OmniDesk")
 
     def test_javascript_translation_catalog_is_available(self):
         response = self.client.get(reverse("javascript-catalog"))
@@ -70,9 +84,10 @@ class AdminDashboardPageTests(TestCase):
         response = self.client.get(reverse("dashboard"))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, reverse("invitations:list-create"))
-        self.assertContains(response, "accounts/dashboard.js")
+        self.assertContains(response, "accounts/frontend/assets/main-")
         self.assertContains(response, "accounts/images/omnidesk-logo.png")
-        self.assertContains(response, "Team invitations")
+        self.assertEqual(response.context["app_config"]["page"], "dashboard")
+        self.assertContains(response, "Admin dashboard | OmniDesk")
         self.assertIn("no-store", response["Cache-Control"])
         self.assertIn("frame-ancestors 'none'", response["Content-Security-Policy"])
 

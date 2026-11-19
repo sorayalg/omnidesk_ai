@@ -1,18 +1,19 @@
 # Interface translations
 
 English is the source language and the only enabled language for now. Keep
-application source strings in English. Use Django's `translate` / `blocktranslate`
-template tags and `gettext()` in JavaScript. Do not interpolate JavaScript values
-before translating; use named placeholders with `interpolate()` and render with
-`textContent`, never `innerHTML`.
+application source strings in English. React uses `frontend/src/messages.js` as
+the plain JavaScript gettext catalog source; JSX imports those messages. Use
+Django's `translate` / `blocktranslate` tags for server template text. Do not
+interpolate JavaScript values before translating; use named placeholders and
+render through React, never raw HTML.
 
 To add a language, install GNU gettext in your development environment, add the
 language to `LANGUAGES`, and run these commands from the repository root:
 
 ```sh
-python manage.py makemessages -l de --ignore=.venv --ignore=.git
-python manage.py makemessages -d djangojs -l de --ignore=.venv --ignore=.git
-python manage.py compilemessages --ignore=.venv --ignore=.git
+python manage.py makemessages -l de --ignore=.venv --ignore=.git --ignore=node_modules --ignore=static
+python manage.py makemessages -d djangojs -l de --ignore=.venv --ignore=.git --ignore=node_modules --ignore=static
+python manage.py compilemessages --ignore=.venv --ignore=.git --ignore=node_modules
 ```
 
 Translate the generated `.po` files under `locale/<language>/LC_MESSAGES/`.

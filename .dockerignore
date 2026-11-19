@@ -6,3 +6,5 @@ __pycache__
 .git
 .env
 .vscode
+frontend/node_modules
+apps/accounts/static/accounts/frontend

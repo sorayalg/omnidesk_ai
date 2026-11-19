@@ -1,11 +1,48 @@
-from django.shortcuts import redirect, render
 from django.core.exceptions import PermissionDenied
+from django.http import HttpResponse
+from django.shortcuts import redirect, render
+from django.templatetags.static import static
+from django.urls import reverse
+from django.utils.translation import gettext as _
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
+from .frontend import frontend_assets
 
-def render_account_page(request, template):
-    response = render(request, template)
+
+def render_account_page(request, page):
+    try:
+        assets = frontend_assets()
+    except (OSError, ValueError, KeyError):
+        return secure_page_response(HttpResponse(
+            "Frontend assets are unavailable. Please try again later.", status=503,
+        ))
+    titles = {
+        "login": _("Sign in | OmniDesk"),
+        "account": _("My account | OmniDesk"),
+        "dashboard": _("Admin dashboard | OmniDesk"),
+    }
+    config = {
+        "page": page,
+        "logoUrl": static("accounts/images/omnidesk-logo.png"),
+        "urls": {
+            "csrf": reverse("accounts:csrf"),
+            "login": reverse("accounts:login"),
+            "logout": reverse("accounts:logout"),
+            "me": reverse("accounts:me"),
+            "invitations": reverse("invitations:list-create"),
+            "workspace": reverse("workspace"),
+            "dashboard": reverse("dashboard"),
+            "loginPage": reverse("login"),
+        },
+    }
+    response = render(request, "accounts/app.html", {
+        "assets": assets, "app_config": config, "title": titles[page],
+    })
+    return secure_page_response(response)
+
+
+def secure_page_response(response):
     response["Content-Security-Policy"] = (
         "default-src 'none'; script-src 'self'; style-src 'self'; "
         "connect-src 'self'; img-src 'self'; font-src 'self'; "
@@ -20,7 +57,7 @@ def render_account_page(request, template):
 def login_page(request):
     if request.user.is_authenticated:
         return redirect("workspace")
-    return render_account_page(request, "accounts/login.html")
+    return render_account_page(request, "login")
 
 
 @never_cache
@@ -30,7 +67,7 @@ def workspace_page(request):
         return redirect("login")
     if is_organization_admin(request.user):
         return redirect("dashboard")
-    return render_account_page(request, "accounts/workspace.html")
+    return render_account_page(request, "account")
 
 
 def is_organization_admin(user):
@@ -49,4 +86,4 @@ def dashboard_page(request):
         return redirect("login")
     if not is_organization_admin(request.user):
         raise PermissionDenied
-    return render_account_page(request, "accounts/dashboard.html")
+    return render_account_page(request, "dashboard")

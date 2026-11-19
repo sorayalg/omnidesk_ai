@@ -1,0 +1,105 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createApi, ApiError } from "../src/api.js";
+
+const urls = {
+  csrf: "/api/accounts/csrf/",
+  login: "/api/accounts/login/",
+  logout: "/api/accounts/logout/",
+  me: "/api/accounts/me/",
+  invitations: "/api/invitations/",
+};
+
+test("login and logout obtain fresh CSRF tokens and keep passwords out of URLs", async () => {
+  const calls = [];
+  let token = 0;
+  const api = createApi(urls, async (url, options) => {
+    calls.push({ url, ...options });
+    return url === urls.csrf
+      ? Response.json({ csrf_token: `token-${++token}` })
+      : new Response(null, { status: 204 });
+  });
+  await api.login(" member@example.com ", " Secret password ");
+  await api.logout();
+  assert.deepEqual(
+    calls.map((call) => call.url),
+    [urls.csrf, urls.login, urls.csrf, urls.logout],
+  );
+  assert.equal(calls[1].method, "POST");
+  assert.deepEqual(JSON.parse(calls[1].body), {
+    email: "member@example.com",
+    password: " Secret password ",
+  });
+  assert.equal(calls[1].headers["X-CSRFToken"], "token-1");
+  assert.equal(calls[3].headers["X-CSRFToken"], "token-2");
+  for (const call of calls) {
+    assert.equal(call.credentials, "same-origin");
+    assert.equal(call.mode, "same-origin");
+    assert.equal(call.cache, "no-store");
+    assert.equal(call.url.includes("Secret"), false);
+  }
+});
+
+test("CSRF failure prevents sending credentials", async () => {
+  const calls = [];
+  const api = createApi(urls, async (url) => {
+    calls.push(url);
+    return new Response(null, { status: 403 });
+  });
+  await assert.rejects(
+    api.login("member@example.com", "password"),
+    (error) => error instanceof ApiError && error.status === 403,
+  );
+  assert.deepEqual(calls, [urls.csrf]);
+});
+
+test("invalid CSRF payload also prevents mutation", async () => {
+  let count = 0;
+  const api = createApi(urls, async () => {
+    count++;
+    return Response.json({ csrf_token: null });
+  });
+  await assert.rejects(
+    api.invite("member@example.com", "agent"),
+    /Missing CSRF/,
+  );
+  assert.equal(count, 1);
+});
+
+test("invitation creation does not parse bearer tokens into application state", async () => {
+  let parsed = false;
+  const api = createApi(urls, async (url) =>
+    url === urls.csrf
+      ? Response.json({ csrf_token: "fresh-token" })
+      : {
+          ok: true,
+          json() {
+            parsed = true;
+            return { token: "secret" };
+          },
+        },
+  );
+  assert.equal(await api.invite("member@example.com", "agent"), undefined);
+  assert.equal(parsed, false);
+});
+
+test("list failures retain HTTP status without exposing response details", async () => {
+  const api = createApi(
+    urls,
+    async () => new Response("private service details", { status: 503 }),
+  );
+  await assert.rejects(
+    api.listInvitations(2),
+    (error) => error.status === 503 && !error.message.includes("private"),
+  );
+});
+
+test("pagination only constructs local endpoint URLs and forwards abort signal", async () => {
+  const controller = new AbortController();
+  const api = createApi(urls, async (url, options) => {
+    assert.equal(url, "/api/invitations/?page=2");
+    assert.equal(options.signal, controller.signal);
+    return Response.json({ count: 51, results: [] });
+  });
+  assert.equal((await api.listInvitations(2, controller.signal)).count, 51);
+});

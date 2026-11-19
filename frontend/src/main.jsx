@@ -1,0 +1,39 @@
+import "vite/modulepreload-polyfill";
+import { Component } from "react";
+import { createRoot } from "react-dom/client";
+import { createApi } from "./api";
+import Login from "./pages/Login";
+import Account from "./pages/Account";
+import Dashboard from "./pages/Dashboard";
+import { copy } from "./messages";
+import "./styles.css";
+
+class ErrorBoundary extends Component {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    if (this.state.failed)
+      return (
+        <p
+          role="alert"
+          className="m-8 rounded-lg border border-red-200 bg-red-50 p-4 text-red-800"
+        >
+          {copy.accountError}
+        </p>
+      );
+    return this.props.children;
+  }
+}
+
+const config = JSON.parse(document.getElementById("app-config").textContent);
+const api = createApi(config.urls);
+const Page = { login: Login, account: Account, dashboard: Dashboard }[
+  config.page
+];
+createRoot(document.getElementById("app")).render(
+  <ErrorBoundary>
+    <Page api={api} config={config} />
+  </ErrorBoundary>,
+);

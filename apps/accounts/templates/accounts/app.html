@@ -1,0 +1,20 @@
+{% load static i18n %}
+{% get_current_language as LANGUAGE_CODE %}
+{% get_current_language_bidi as LANGUAGE_BIDI %}
+<!doctype html>
+<html lang="{{ LANGUAGE_CODE }}" dir="{{ LANGUAGE_BIDI|yesno:'rtl,ltr' }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" type="image/png" href="{% static 'accounts/images/omnidesk-logo.png' %}">
+  <title>{{ title }}</title>
+  {% for stylesheet in assets.styles %}<link rel="stylesheet" href="{{ stylesheet }}">{% endfor %}
+  <script src="{% url 'javascript-catalog' %}"></script>
+</head>
+<body>
+  <div id="app"><p class="m-8" role="status">{% translate "Loading OmniDesk..." %}</p></div>
+  <noscript>{% translate "Enable JavaScript in your browser to use OmniDesk." %}</noscript>
+  {{ app_config|json_script:"app-config" }}
+  <script type="module" src="{{ assets.script }}"></script>
+</body>
+</html>

@@ -64,6 +64,24 @@ export const copy = {
   agent: gettext("Agent"),
   overview: gettext("Overview"),
   team: gettext("Team"),
+  members: gettext("Members"),
+  refreshMembers: gettext("Refresh members"),
+  membersHelp: gettext(
+    "Accounts that have joined your organization, including administrators.",
+  ),
+  membersLoading: gettext("Loading members..."),
+  membersError: gettext("Unable to load members. Select Refresh to try again."),
+  membersDenied: gettext(
+    "Member information is unavailable. Check your administrator access and organization subscription.",
+  ),
+  membersEmpty: gettext("No members to display."),
+  lastLogin: gettext("Last sign-in"),
+  neverSignedIn: gettext("Never signed in"),
+  unverified: gettext("Email not verified"),
+  unnamedMember: gettext("Name not provided"),
+  teamHelp: gettext(
+    "View your organization members and manage team invitations.",
+  ),
   teamInvitations: gettext("Team invitations"),
   workspace: gettext("Workspace"),
   adminConsole: gettext("Admin console"),
@@ -104,7 +122,7 @@ export const copy = {
     "Unable to load invitations. Select Refresh to try again.",
   ),
   invitationsDenied: gettext(
-    "Team invitations are unavailable. Check your organization status, subscription, and administrator permissions.",
+    "Team management is unavailable. Check your organization status, subscription, and administrator permissions.",
   ),
   teamStartsHere: gettext("Your team starts here"),
   emptyHelp: gettext(
@@ -186,6 +204,16 @@ export const pageSummary = (page, count) =>
     ngettext(
       "Page %(page)s - %(count)s invitation",
       "Page %(page)s - %(count)s invitations",
+      count,
+    ),
+    { page, count },
+  );
+
+export const membersPageSummary = (page, count) =>
+  interpolate(
+    ngettext(
+      "Page %(page)s - %(count)s member",
+      "Page %(page)s - %(count)s members",
       count,
     ),
     { page, count },

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createApi, ApiError } from "../src/api.js";
 
 const urls = {
+  members: "/api/accounts/members/",
   csrf: "/api/accounts/csrf/",
   login: "/api/accounts/login/",
   logout: "/api/accounts/logout/",
@@ -102,4 +103,18 @@ test("pagination only constructs local endpoint URLs and forwards abort signal",
     return Response.json({ count: 51, results: [] });
   });
   assert.equal((await api.listInvitations(2, controller.signal)).count, 51);
+});
+
+test("member directory uses a read-only same-origin request with cancellation", async () => {
+  const controller = new AbortController();
+  const api = createApi(urls, async (url, options) => {
+    assert.equal(url, "/api/accounts/members/?page=2");
+    assert.equal(options.signal, controller.signal);
+    assert.equal(options.credentials, "same-origin");
+    assert.equal(options.cache, "no-store");
+    assert.equal(options.method, undefined);
+    assert.equal(options.body, undefined);
+    return Response.json({ count: 51, results: [] });
+  });
+  assert.equal((await api.listMembers(2, controller.signal)).count, 51);
 });

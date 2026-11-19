@@ -39,6 +39,8 @@ export function createApi(urls, fetcher = (...args) => fetch(...args)) {
         await request(`${urls.invitations}${separator}page=${page}`, { signal })
       ).json();
     },
+    listMembers: async (page, signal) =>
+      (await request(`${urls.members}?page=${page}`, { signal })).json(),
     login: (email, password) =>
       post(urls.login, { email: email.trim(), password }),
     logout: () => post(urls.logout, {}),

@@ -7,7 +7,7 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 
-from apps.accounts.permissions import HasActiveOrganization
+from apps.accounts.permissions import IsOrganizationAdmin
 from apps.accounts.views import PublicOnboardingView, SessionAccountView
 from .models import Invitation
 from .serializers import AcceptInvitationSerializer, CreateInvitationSerializer, InvitationSerializer
@@ -49,13 +49,6 @@ class InvitationAcceptView(PublicOnboardingView):
         response = Response({"detail": "Account created. You can now log in."}, status=status.HTTP_201_CREATED)
         response["Cache-Control"] = "no-store"
         return response
-
-
-class IsOrganizationAdmin(HasActiveOrganization):
-    message = "Organization administrator access is required."
-
-    def has_permission(self, request, view):
-        return super().has_permission(request, view) and request.user.role == request.user.Role.ADMIN
 
 
 class InvitationPagination(PageNumberPagination):

@@ -30,6 +30,7 @@ def render_account_page(request, page):
             "login": reverse("accounts:login"),
             "logout": reverse("accounts:logout"),
             "me": reverse("accounts:me"),
+            "members": reverse("accounts:members"),
             "invitations": reverse("invitations:list-create"),
             "workspace": reverse("workspace"),
             "dashboard": reverse("dashboard"),

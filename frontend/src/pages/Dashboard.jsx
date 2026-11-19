@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { copy, welcomeBack, subscriptionEnds } from "../messages";
 import { Alert, Brand, dateText, Icon, SignOut } from "../components/ui";
 import { Invitations, InviteDialog } from "../components/Invitations";
+import Members from "../components/Members";
 import { useAccount } from "../hooks/useAccount";
 import { useInvitations } from "../hooks/useInvitations";
 import { dashboardView } from "../navigation";
@@ -198,7 +199,7 @@ export default function Dashboard({ api, config }) {
                 {view === "overview"
                   ? copy.overviewHelp
                   : view === "team"
-                    ? copy.invitationsHelp
+                    ? copy.teamHelp
                     : view === "organization"
                       ? copy.orgHelp
                       : copy.workspaceAccess}
@@ -323,6 +324,7 @@ export default function Dashboard({ api, config }) {
                   </dl>
                 </section>
               )}
+              <Members api={api} allowed={allowed} onDenied={onDenied} />
               <Invitations
                 controller={invitations}
                 allowed={allowed}

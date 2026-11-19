@@ -87,6 +87,7 @@ class AdminDashboardPageTests(TestCase):
         self.assertContains(response, "accounts/frontend/assets/main-")
         self.assertContains(response, "accounts/images/omnidesk-logo.png")
         self.assertEqual(response.context["app_config"]["page"], "dashboard")
+        self.assertEqual(response.context["app_config"]["urls"]["members"], reverse("accounts:members"))
         self.assertContains(response, "Admin dashboard | OmniDesk")
         self.assertIn("no-store", response["Cache-Control"])
         self.assertIn("frame-ancestors 'none'", response["Content-Security-Policy"])

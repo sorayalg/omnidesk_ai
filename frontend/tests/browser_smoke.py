@@ -115,11 +115,11 @@ class FrontendBrowserTests(StaticLiveServerTestCase):
             self.login(page)
             page.wait_for_url("**/dashboard/")
             page.get_by_role("navigation").get_by_role("link", name="Team", exact=True).click()
-            expect(page.locator("tbody tr")).to_have_count(50)
-            page.get_by_role("button", name="Next", exact=True).click()
-            expect(page.locator("tbody tr")).to_have_count(1)
-            page.get_by_role("button", name="Previous", exact=True).click()
-            expect(page.locator("tbody tr")).to_have_count(50)
+            expect(page.get_by_role("table", name="Team invitations", exact=True).locator("tbody tr")).to_have_count(50)
+            page.get_by_role("region", name="Team invitations", exact=True).get_by_role("button", name="Next", exact=True).click()
+            expect(page.get_by_role("table", name="Team invitations", exact=True).locator("tbody tr")).to_have_count(1)
+            page.get_by_role("region", name="Team invitations", exact=True).get_by_role("button", name="Previous", exact=True).click()
+            expect(page.get_by_role("table", name="Team invitations", exact=True).locator("tbody tr")).to_have_count(50)
 
             def unavailable(route):
                 route.fulfill(status=503, content_type="application/json", body="{}")
@@ -134,7 +134,7 @@ class FrontendBrowserTests(StaticLiveServerTestCase):
             page.unroute("**/api/invitations/", unavailable)
             page.route("**/api/invitations/**", lambda route: route.fulfill(status=403, content_type="application/json", body="{}"))
             page.get_by_role("button", name="Refresh", exact=True).click()
-            expect(page.get_by_text("Team invitations are unavailable. Check your organization status, subscription, and administrator permissions.")).to_be_visible()
+            expect(page.get_by_text("Team management is unavailable. Check your organization status, subscription, and administrator permissions.")).to_be_visible()
             expect(page.get_by_role("button", name="Invite a teammate", exact=True)).to_be_disabled()
             expect(page.locator("table")).not_to_be_visible()
             browser.close()
@@ -153,6 +153,69 @@ class FrontendBrowserTests(StaticLiveServerTestCase):
             expect(page.get_by_role("button", name="Invite a teammate", exact=True)).to_have_count(0)
             page.get_by_role("button", name="Sign out", exact=True).click()
             page.wait_for_url("**/login/")
+            browser.close()
+
+    def test_member_directory_statuses_pagination_and_recovery(self):
+        CustomUser.objects.bulk_create([
+            CustomUser(email=f"directory{i}@example.com", first_name="Team", last_name="Zed",
+                       organization=self.organization, role="agent", is_active=True,
+                       email_verified_at=timezone.now())
+            for i in range(51)
+        ])
+        CustomUser.objects.create_user(
+            "inactive@example.com", first_name="Inactive", last_name="Account",
+            organization=self.organization, role="manager", is_active=False,
+            email_verified_at=timezone.now(),
+        )
+        CustomUser.objects.create_user(
+            "unverified@example.com", first_name="Unverified", last_name="Account",
+            organization=self.organization, role="agent", is_active=False,
+        )
+        CustomUser.objects.create_user(
+            "unnamed@example.com", organization=self.organization, role="agent",
+            is_active=True, email_verified_at=timezone.now(),
+        )
+        other = Organization.objects.create(name="Other", is_active=True)
+        CustomUser.objects.create_user(
+            "foreign@example.com", organization=other, role="admin",
+            is_active=True, email_verified_at=timezone.now(),
+        )
+        with sync_playwright() as playwright:
+            browser = self.launch(playwright)
+            page = browser.new_page(viewport={"width": 1440, "height": 1100})
+            self.login(page)
+            page.wait_for_url("**/dashboard/")
+            page.get_by_role("navigation").get_by_role("link", name="Team", exact=True).click()
+            region = page.get_by_role("region", name="Members", exact=True)
+            table = page.get_by_role("table", name="Members", exact=True)
+            expect(table.locator("tbody tr")).to_have_count(50)
+            expect(table.get_by_role("cell", name="Alex Morgan", exact=True)).to_be_visible()
+            expect(table.get_by_role("cell", name="Inactive", exact=True)).to_be_visible()
+            expect(table.get_by_role("cell", name="Email not verified", exact=True)).to_be_visible()
+            expect(table.get_by_role("cell", name="Name not provided", exact=True)).to_be_visible()
+            expect(table.get_by_role("cell", name="Never signed in", exact=True).first).to_be_visible()
+            expect(table.get_by_role("row").filter(has_text="admin@example.com").locator("time")).to_have_count(1)
+            expect(table.get_by_role("cell", name="foreign@example.com", exact=True)).to_have_count(0)
+            region.get_by_role("button", name="Next", exact=True).click()
+            expect(table.locator("tbody tr")).to_have_count(5)
+            region.get_by_role("button", name="Previous", exact=True).click()
+            expect(table.locator("tbody tr")).to_have_count(50)
+
+            def unavailable(route):
+                route.fulfill(status=503, content_type="application/json", body="{}")
+
+            page.route("**/api/accounts/members/**", unavailable)
+            region.get_by_role("button", name="Refresh members", exact=True).click()
+            expect(page.get_by_text("Unable to load members. Select Refresh to try again.")).to_be_visible()
+            expect(table).to_have_count(0)
+            page.unroute("**/api/accounts/members/**", unavailable)
+            region.get_by_role("button", name="Refresh members", exact=True).click()
+            expect(table.locator("tbody tr")).to_have_count(50)
+            page.route("**/api/accounts/members/**", lambda route: route.fulfill(status=403, content_type="application/json", body="{}"))
+            region.get_by_role("button", name="Refresh members", exact=True).click()
+            expect(page.get_by_text("Team management is unavailable. Check your organization status, subscription, and administrator permissions.")).to_be_visible()
+            expect(table).to_have_count(0)
+            expect(page.get_by_role("button", name="Invite a teammate", exact=True)).to_be_disabled()
             browser.close()
 
 

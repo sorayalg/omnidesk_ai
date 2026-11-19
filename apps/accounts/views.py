@@ -12,6 +12,7 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.csrf import csrf_protect
 from rest_framework import status
 from rest_framework.parsers import JSONParser
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.renderers import JSONRenderer
@@ -19,6 +20,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import CustomUser
+from .permissions import IsOrganizationAdmin
+from .serializers import OrganizationMemberSerializer
 from .serializers import LoginSerializer
 from .throttling import LoginThrottle
 from apps.subscriptions.models import Subscription
@@ -92,6 +95,28 @@ class CurrentAccountView(SessionAccountView):
             } if subscription else None,
             "can_access_workspace": bool(organization and organization.is_active and valid),
         })
+
+
+class OrganizationMemberPagination(PageNumberPagination):
+    page_size = 50
+
+
+class OrganizationMemberListView(SessionAccountView):
+    permission_classes = [IsOrganizationAdmin]
+    http_method_names = ["get", "head", "options"]
+
+    def get(self, request):
+        # The organization always comes from the authenticated session.
+        members = CustomUser.objects.filter(
+            organization_id=request.user.organization_id,
+            account_type=CustomUser.AccountType.ORGANIZATION,
+        ).only(
+            "id", "first_name", "last_name", "email", "role", "is_active",
+            "email_verified_at", "last_login",
+        ).order_by("last_name", "first_name", "pk")
+        paginator = OrganizationMemberPagination()
+        page = paginator.paginate_queryset(members, request, view=self)
+        return paginator.get_paginated_response(OrganizationMemberSerializer(page, many=True).data)
 
 
 class PublicOnboardingView(APIView):

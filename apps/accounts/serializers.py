@@ -54,3 +54,17 @@ class ResendVerificationSerializer(StrictSerializer):
 class LoginSerializer(StrictSerializer):
     email = serializers.EmailField(max_length=254)
     password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=1024)
+
+
+class OrganizationMemberSerializer(serializers.ModelSerializer):
+    status = serializers.SerializerMethodField()
+
+    class Meta:
+        model = CustomUser
+        fields = ["id", "first_name", "last_name", "email", "role", "status", "last_login"]
+        read_only_fields = fields
+
+    def get_status(self, user):
+        if user.email_verified_at is None:
+            return "unverified"
+        return "active" if user.is_active else "inactive"

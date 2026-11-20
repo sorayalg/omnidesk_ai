@@ -24,6 +24,23 @@ services:
       redis:
         condition: service_healthy
 
+  gmail-worker:
+    build:
+      context: .
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:22-alpine}
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.13-slim}
+    command: python manage.py sync_gmail --loop
+    init: true
+    restart: unless-stopped
+    volumes:
+      - .:/app
+    env_file:
+      - .env
+    depends_on:
+      db:
+        condition: service_healthy
+
   frontend:
     image: ${NODE_IMAGE:-node:22-alpine}
     working_dir: /app/frontend

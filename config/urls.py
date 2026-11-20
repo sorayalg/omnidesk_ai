@@ -24,6 +24,8 @@ urlpatterns = [
     path("", pages.workspace_page, name="workspace"),
     path("login/", pages.login_page, name="login"),
     path("dashboard/", pages.dashboard_page, name="dashboard"),
+    path("tickets/", pages.tickets_page, name="tickets-page"),
+    path("api/tickets/", include("apps.tickets.urls")),
     path("api/invitations/", include("apps.invitations.urls")),
     path("api/accounts/", include("apps.accounts.urls")),
     path('admin/', admin.site.urls),

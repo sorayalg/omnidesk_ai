@@ -47,6 +47,32 @@ export function createApi(urls, fetcher = (...args) => fetch(...args)) {
   }
 
   return {
+    tickets: async (status, page = 1, signal) =>
+      (
+        await request(
+          `${urls.tickets}?status=${encodeURIComponent(status)}&page=${page}`,
+          { signal },
+        )
+      ).json(),
+    ticket: async (id, before, signal) =>
+      (
+        await request(
+          `${urls.tickets}${id}/${before ? `?before=${before}` : ""}`,
+          { signal },
+        )
+      ).json(),
+    ticketStatus: (id, status) =>
+      mutation(`${urls.tickets}${id}/`, { status }, "PATCH"),
+    reply: async (id, body, request_id) =>
+      (
+        await mutation(`${urls.tickets}${id}/reply/`, { body, request_id })
+      ).json(),
+    mailboxes: async (signal) =>
+      (await request(`${urls.tickets}mailboxes/`, { signal })).json(),
+    connectGmail: async () =>
+      (await mutation(`${urls.tickets}gmail/connect/`, {})).json(),
+    disconnectGmail: (id) =>
+      mutation(`${urls.tickets}mailboxes/${id}/disconnect/`, {}),
     getMe: async (signal) => (await request(urls.me, { signal })).json(),
     listInvitations: async (page, signal) => {
       const separator = urls.invitations.includes("?") ? "&" : "?";

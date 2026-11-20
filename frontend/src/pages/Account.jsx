@@ -1,6 +1,7 @@
 import { copy, welcome } from "../messages";
 import { Alert, PublicLayout, roleLabel, SignOut } from "../components/ui";
 import { useAccount } from "../hooks/useAccount";
+import { ticketCopy } from "../ticketMessages";
 
 export default function Account({ api, config }) {
   const { account, loading, error, setError } = useAccount(api, config);
@@ -34,6 +35,11 @@ export default function Account({ api, config }) {
           </dl>
         )}
         <div className="mt-6">
+          {account?.can_access_workspace && (
+            <a className="btn-primary mb-4" href={config.urls.ticketsPage}>
+              {ticketCopy.tickets}
+            </a>
+          )}
           <SignOut api={api} config={config} onError={setError} />
         </div>
       </section>

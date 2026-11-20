@@ -7,6 +7,8 @@ Run from the repository root: python frontend/tests/browser_smoke.py
 import os
 import sys
 import tempfile
+import base64
+from unittest.mock import patch
 from datetime import timedelta
 from pathlib import Path
 
@@ -19,6 +21,7 @@ django.setup()
 
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.core import mail
+from django.core.cache import cache
 from django.test.runner import DiscoverRunner
 from django.utils import timezone
 from playwright.sync_api import expect, sync_playwright
@@ -30,7 +33,55 @@ from apps.subscriptions.models import Subscription
 
 
 class FrontendBrowserTests(StaticLiveServerTestCase):
+    def test_shared_ticket_inbox_reply_resolve_and_mobile_layout(self):
+        from apps.tickets.models import GmailMailbox, Ticket
+        from apps.tickets.services import ingest
+        mailbox = GmailMailbox.objects.create(organization=self.organization, email="support@example.com",
+            connected_by=self.admin, encrypted_credentials="test", history_id="1",
+            connected_at=timezone.now() - timedelta(minutes=1))
+        ingest(mailbox, {"id": "incoming1", "threadId": "thread1", "labelIds": ["INBOX"],
+            "internalDate": str(int(timezone.now().timestamp() * 1000)), "payload": {
+                "mimeType": "text/plain", "headers": [
+                    {"name": "From", "value": "Customer <customer@example.com>"},
+                    {"name": "Subject", "value": "A support question"},
+                    {"name": "Message-ID", "value": "<incoming@example.com>"}],
+                "body": {"data": base64.urlsafe_b64encode(b"Can you help me?").decode()}}})
+        with sync_playwright() as playwright, patch("apps.tickets.services.Gmail") as gateway:
+            gateway.return_value.send.return_value = {"id": "sent1"}
+            browser = self.launch(playwright)
+            page = browser.new_page(viewport={"width": 1440, "height": 1100})
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            self.login(page)
+            page.wait_for_url("**/dashboard/")
+            page.get_by_role("navigation").get_by_role("link", name="Tickets", exact=True).click()
+            try:
+                page.get_by_role("button", name="A support question", exact=False).wait_for(timeout=10000)
+            except Exception:
+                responses = []
+                for endpoint in ("/api/tickets/", "/api/tickets/mailboxes/"):
+                    response = page.request.get(self.live_server_url + endpoint)
+                    responses.append((endpoint, response.status, response.text()[:1000]))
+                self.fail(f"Ticket view failed: {page.locator('body').inner_text()} | JavaScript errors: {errors} | API: {responses}")
+            page.get_by_role("button", name="A support question", exact=False).click()
+            expect(page.get_by_text("Can you help me?", exact=True)).to_be_visible()
+            page.get_by_label("Reply", exact=True).fill("We can help you.")
+            page.get_by_role("button", name="Send reply", exact=True).click()
+            expect(page.get_by_text("We can help you.", exact=True)).to_be_visible()
+            expect(page.get_by_role("heading", name="A support question")).to_be_visible()
+            expect(page.get_by_text("First replied", exact=True).last).to_be_visible()
+            gateway.return_value.send.assert_called_once()
+            page.get_by_role("button", name="Mark resolved", exact=True).click()
+            expect(page.get_by_role("button", name="Reopen", exact=True)).to_be_visible()
+            page.set_viewport_size({"width": 390, "height": 844})
+            self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+            page.screenshot(path=str(Path(tempfile.gettempdir()) / "omnidesk-tickets-mobile.png"), full_page=True)
+            self.assertEqual(errors, [])
+            browser.close()
+        self.assertEqual(Ticket.objects.get().status, "resolved")
+
     def setUp(self):
+        cache.clear()
         self.organization = Organization.objects.create(name="Acme Studio", is_active=True)
         self.admin = CustomUser.objects.create_user(
             "admin@example.com", "Strong-pass-927!", first_name="Alex", last_name="Morgan",

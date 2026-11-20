@@ -3,6 +3,8 @@ import { copy, welcomeBack, subscriptionEnds } from "../messages";
 import { Alert, Brand, dateText, Icon, SignOut } from "../components/ui";
 import { Invitations, InviteDialog } from "../components/Invitations";
 import Members from "../components/Members";
+import Tickets from "../components/Tickets";
+import { ticketCopy } from "../ticketMessages";
 import { useAccount } from "../hooks/useAccount";
 import { useInvitations } from "../hooks/useInvitations";
 import { dashboardView } from "../navigation";
@@ -39,6 +41,7 @@ function Sidebar({ account, config, api, onError, active }) {
       >
         {[
           ["overview", copy.overview, "grid"],
+          ["tickets", ticketCopy.tickets, "mail"],
           ["team", copy.team, "mail"],
           ["organization", copy.organization, "building"],
           ["subscription", copy.subscription, "check"],
@@ -94,6 +97,7 @@ export default function Dashboard({ api, config }) {
   const { account, error, setError, loading } = useAccount(api, config);
   const [view, setView] = useState(() => dashboardView(window.location.hash));
   const viewTitles = {
+    tickets: ticketCopy.tickets,
     overview: copy.overview,
     team: copy.team,
     organization: copy.organization,
@@ -308,6 +312,7 @@ export default function Dashboard({ api, config }) {
               </section>
             </>
           )}
+          {view === "tickets" && allowed && <Tickets api={api} admin />}
           {view === "team" && (
             <>
               {account && (

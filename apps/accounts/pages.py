@@ -22,6 +22,7 @@ def render_account_page(request, page):
         "login": _("Sign in | OmniDesk"),
         "account": _("My account | OmniDesk"),
         "dashboard": _("Admin dashboard | OmniDesk"),
+        "tickets": _("Tickets | OmniDesk"),
     }
     config = {
         "page": page,
@@ -29,6 +30,8 @@ def render_account_page(request, page):
         "logoUrl": static("accounts/images/omnidesk-logo.png"),
         "urls": {
             "csrf": reverse("accounts:csrf"),
+            "tickets": reverse("tickets:list"),
+            "ticketsPage": reverse("tickets-page"),
             "login": reverse("accounts:login"),
             "logout": reverse("accounts:logout"),
             "me": reverse("accounts:me"),
@@ -91,3 +94,14 @@ def dashboard_page(request):
     if not is_organization_admin(request.user):
         raise PermissionDenied
     return render_account_page(request, "dashboard")
+
+
+@never_cache
+@require_GET
+def tickets_page(request):
+    if not request.user.is_authenticated:
+        return redirect("login")
+    from .permissions import HasActiveOrganization
+    if not HasActiveOrganization().has_permission(request, None):
+        raise PermissionDenied
+    return render_account_page(request, "tickets")

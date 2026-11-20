@@ -44,6 +44,7 @@ INSTALLED_APPS = [
     'apps.organizations.apps.OrganizationsConfig',
     'apps.subscriptions.apps.SubscriptionsConfig',
     'apps.invitations.apps.InvitationsConfig',
+    'apps.tickets.apps.TicketsConfig',
 
 ]
 
@@ -164,3 +165,18 @@ PRESENCE_REDIS_URL = os.getenv("PRESENCE_REDIS_URL", "redis://redis:6379/1")
 PRESENCE_KEY_PREFIX = "omnidesk:presence:v1"
 PRESENCE_TIMEOUT = 90
 PRESENCE_INTERVAL = 30
+
+GMAIL_CLIENT_ID = os.getenv("GMAIL_CLIENT_ID", "")
+GMAIL_CLIENT_SECRET = os.getenv("GMAIL_CLIENT_SECRET", "")
+GMAIL_REDIRECT_URI = os.getenv("GMAIL_REDIRECT_URI", "http://localhost:8001/api/tickets/gmail/callback/")
+GMAIL_TOKEN_ENCRYPTION_KEY = os.getenv("GMAIL_TOKEN_ENCRYPTION_KEY", "")
+GMAIL_SYNC_INTERVAL = 30
+
+# Development request logs must not retain short-lived OAuth codes or state.
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "filters": {"oauth_query": {"()": "apps.tickets.logging.RedactOAuthQuery"}},
+    "handlers": {"console": {"class": "logging.StreamHandler", "filters": ["oauth_query"]}},
+    "loggers": {"django.server": {"handlers": ["console"], "level": "INFO", "propagate": False}},
+}

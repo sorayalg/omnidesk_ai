@@ -1,0 +1,75 @@
+import uuid
+
+from django.conf import settings
+from django.db import models
+from django.db.models.functions import Lower
+
+
+class GmailMailbox(models.Model):
+    organization = models.ForeignKey("organizations.Organization", on_delete=models.PROTECT)
+    email = models.EmailField()
+    encrypted_credentials = models.TextField(editable=False)
+    is_active = models.BooleanField(default=True)
+    history_id = models.CharField(max_length=100)
+    connected_at = models.DateTimeField()
+    last_synced_at = models.DateTimeField(null=True, blank=True)
+    sync_error = models.CharField(max_length=40, blank=True)
+    connected_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(Lower("email"), name="tickets_mailbox_email_ci_unique")]
+
+
+class Ticket(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        FIRST_REPLIED = "first_replied", "First replied"
+        RESOLVED = "resolved", "Resolved"
+
+    organization = models.ForeignKey("organizations.Organization", on_delete=models.PROTECT)
+    mailbox = models.ForeignKey(GmailMailbox, on_delete=models.PROTECT, related_name="tickets")
+    gmail_thread_id = models.CharField(max_length=200)
+    subject = models.CharField(max_length=998)
+    customer_email = models.EmailField()
+    customer_name = models.CharField(max_length=200, blank=True)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_message_at = models.DateTimeField()
+    first_replied_at = models.DateTimeField(null=True, blank=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["mailbox", "gmail_thread_id"], name="tickets_unique_mailbox_thread"),
+            models.CheckConstraint(condition=models.Q(status__in=["pending", "first_replied", "resolved"]), name="tickets_valid_status"),
+        ]
+        indexes = [models.Index(fields=["organization", "status", "-last_message_at"], name="tickets_org_status_time")]
+
+
+class TicketMessage(models.Model):
+    class Delivery(models.TextChoices):
+        RECEIVED = "received", "Received"
+        SENDING = "sending", "Sending"
+        SENT = "sent", "Sent"
+        UNCERTAIN = "uncertain", "Delivery uncertain"
+
+    ticket = models.ForeignKey(Ticket, on_delete=models.PROTECT, related_name="messages")
+    gmail_message_id = models.CharField(max_length=200, null=True, blank=True)
+    message_id = models.CharField(max_length=998, blank=True)
+    in_reply_to = models.CharField(max_length=998, blank=True)
+    sender_email = models.EmailField()
+    body = models.TextField()
+    has_attachments = models.BooleanField(default=False)
+    body_truncated = models.BooleanField(default=False)
+    is_outbound = models.BooleanField(default=False)
+    delivery = models.CharField(max_length=20, choices=Delivery.choices, default=Delivery.RECEIVED)
+    occurred_at = models.DateTimeField()
+    agent = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True)
+    request_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["ticket", "gmail_message_id"], condition=models.Q(gmail_message_id__isnull=False), name="tickets_unique_remote_message"),
+            models.CheckConstraint(condition=models.Q(delivery__in=["received", "sending", "sent", "uncertain"]), name="tickets_valid_delivery"),
+        ]
+        ordering = ["occurred_at", "pk"]

@@ -11,6 +11,7 @@ import base64
 from unittest.mock import patch
 from datetime import timedelta
 from pathlib import Path
+from threading import Lock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 os.environ["DJANGO_SETTINGS_MODULE"] = "config.test_settings"
@@ -20,6 +21,7 @@ import django
 django.setup()
 
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
+from django.contrib.staticfiles.handlers import StaticFilesHandler
 from django.core import mail
 from django.core.cache import cache
 from django.test.runner import DiscoverRunner
@@ -32,7 +34,26 @@ from apps.organizations.models import Organization
 from apps.subscriptions.models import Subscription
 
 
+class SerialBrowserHandler(StaticFilesHandler):
+    """The in-memory SQLite connection is shared by live-server threads.
+
+    Serialize complete requests to prevent another thread entering an assignment
+    transaction on that connection. PostgreSQL concurrency has separate tests.
+    """
+    request_lock = Lock()
+
+    def __call__(self, environ, start_response):
+        with self.request_lock:
+            response = super().__call__(environ, start_response)
+            try:
+                yield from response
+            finally:
+                if hasattr(response, "close"):
+                    response.close()
+
+
 class FrontendBrowserTests(StaticLiveServerTestCase):
+    static_handler = SerialBrowserHandler
     def test_shared_ticket_inbox_reply_resolve_and_mobile_layout(self):
         from apps.tickets.models import GmailMailbox, Ticket
         from apps.tickets.services import ingest
@@ -46,6 +67,8 @@ class FrontendBrowserTests(StaticLiveServerTestCase):
                     {"name": "Subject", "value": "A support question"},
                     {"name": "Message-ID", "value": "<incoming@example.com>"}],
                 "body": {"data": base64.urlsafe_b64encode(b"Can you help me?").decode()}}})
+        agent = CustomUser.objects.create_user("casey@example.com", "Strong-pass-927!", first_name="Casey", last_name="Lane",
+            organization=self.organization, role="agent", is_active=True, email_verified_at=timezone.now())
         with sync_playwright() as playwright, patch("apps.tickets.services.Gmail") as gateway:
             gateway.return_value.send.return_value = {"id": "sent1"}
             browser = self.launch(playwright)
@@ -64,13 +87,35 @@ class FrontendBrowserTests(StaticLiveServerTestCase):
                     responses.append((endpoint, response.status, response.text()[:1000]))
                 self.fail(f"Ticket view failed: {page.locator('body').inner_text()} | JavaScript errors: {errors} | API: {responses}")
             page.get_by_role("button", name="A support question", exact=False).click()
-            expect(page.get_by_text("Can you help me?", exact=True)).to_be_visible()
+            expect(page.get_by_text("Can you help me?", exact=True).last).to_be_visible()
+            page.get_by_label("Assign ticket to", exact=True).select_option(str(agent.pk))
+            expect(page.get_by_test_id("ticket-assignee")).to_have_text("Casey Lane")
             page.get_by_label("Reply", exact=True).fill("We can help you.")
-            page.get_by_role("button", name="Send reply", exact=True).click()
-            expect(page.get_by_text("We can help you.", exact=True)).to_be_visible()
+            with page.expect_response(lambda response: response.url.endswith("/reply/") and response.request.method == "POST") as reply_response:
+                page.get_by_role("button", name="Send reply", exact=True).click()
+            self.assertEqual(reply_response.value.status, 200)
+            expect(page.get_by_text("We can help you.", exact=True).last).to_be_visible()
             expect(page.get_by_role("heading", name="A support question")).to_be_visible()
             expect(page.get_by_text("First replied", exact=True).last).to_be_visible()
             gateway.return_value.send.assert_called_once()
+            expect(page.get_by_text("Alex Morgan", exact=True).last).to_be_visible()
+            page.get_by_label("Assign ticket to", exact=True).select_option("")
+            expect(page.get_by_test_id("ticket-assignee")).to_have_text("Unassigned")
+            agent_page = browser.new_page(viewport={"width": 1360, "height": 1000})
+            self.login(agent_page, "casey@example.com")
+            agent_page.wait_for_url(self.live_server_url + "/")
+            agent_page.get_by_role("link", name="Tickets", exact=True).click()
+            agent_page.get_by_role("button", name="First replied", exact=False).click()
+            agent_page.get_by_role("button", name="A support question", exact=False).click()
+            expect(agent_page.get_by_label("Assign ticket to", exact=True)).to_have_count(0)
+            agent_page.get_by_role("button", name="Assign to me", exact=True).click()
+            expect(agent_page.get_by_test_id("ticket-assignee")).to_have_text("Casey Lane")
+            expect(agent_page.get_by_role("button", name="Release ticket", exact=True)).to_be_visible()
+            page.reload()
+            page.get_by_role("button", name="First replied", exact=False).click()
+            page.get_by_role("button", name="A support question", exact=False).click()
+            expect(page.get_by_test_id("ticket-assignee")).to_have_text("Casey Lane")
+            page.screenshot(path=str(Path(tempfile.gettempdir()) / "omnidesk-tickets-desktop.png"), full_page=True)
             page.get_by_role("button", name="Mark resolved", exact=True).click()
             expect(page.get_by_role("button", name="Reopen", exact=True)).to_be_visible()
             page.set_viewport_size({"width": 390, "height": 844})

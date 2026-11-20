@@ -37,6 +37,10 @@ class Ticket(models.Model):
     last_message_at = models.DateTimeField()
     first_replied_at = models.DateTimeField(null=True, blank=True)
     resolved_at = models.DateTimeField(null=True, blank=True)
+    assigned_to = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+        null=True, blank=True, related_name="assigned_tickets")
+    assigned_at = models.DateTimeField(null=True, blank=True)
+    assignment_version = models.PositiveBigIntegerField(default=0, editable=False)
 
     class Meta:
         constraints = [

@@ -1,13 +1,62 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, dateText } from "./ui";
+import { Alert, Icon } from "./ui";
 import { ticketCopy as t } from "../ticketMessages";
 
-export default function Tickets({ api, admin = false }) {
+const statusStyle = {
+  pending: "bg-amber-50 text-amber-800 ring-amber-200",
+  first_replied: "bg-sky-50 text-sky-800 ring-sky-200",
+  resolved: "bg-emerald-50 text-emerald-800 ring-emerald-200",
+};
+function timeText(value) {
+  if (!value) return "-";
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(value));
+}
+function Avatar({ name, support = false, small = false }) {
+  const initials = (name || "?")
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((word) => word[0])
+    .join("")
+    .toUpperCase();
+  return (
+    <span
+      aria-hidden="true"
+      className={`grid shrink-0 place-items-center rounded-full font-semibold ${small ? "size-6 text-[10px]" : "size-10 text-sm"} ${support ? "bg-sky-100 text-sky-700" : "bg-slate-100 text-slate-600"}`}
+    >
+      {initials}
+    </span>
+  );
+}
+function Status({ value }) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${statusStyle[value]}`}
+    >
+      <span className="size-1.5 rounded-full bg-current" />
+      {t[value]}
+    </span>
+  );
+}
+function ReplyIdentity({ reply }) {
+  return (
+    <span>{reply ? reply.agent?.name || t.externalReply : t.noReply}</span>
+  );
+}
+
+export default function Tickets({ api, admin = false, account }) {
   const [status, setStatus] = useState("pending");
+  const [ownership, setOwnership] = useState("all");
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState(null);
   const [data, setData] = useState(null);
   const [mailboxes, setMailboxes] = useState(null);
+  const [members, setMembers] = useState([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
@@ -29,16 +78,17 @@ export default function Tickets({ api, admin = false }) {
   useEffect(() => {
     const controller = new AbortController();
     let timer;
-    setData(null);
     async function load() {
       try {
-        const [tickets, boxes] = await Promise.all([
-          api.tickets(status, page, controller.signal),
+        const [tickets, boxes, people] = await Promise.all([
+          api.tickets(status, page, controller.signal, ownership),
           api.mailboxes(controller.signal),
+          api.ticketAssignees(controller.signal),
         ]);
         if (!controller.signal.aborted) {
           setData(tickets);
           setMailboxes(boxes);
+          setMembers(people.results);
           setError("");
         }
       } catch (err) {
@@ -48,6 +98,7 @@ export default function Tickets({ api, admin = false }) {
             setData(null);
             setSelected(null);
             setMailboxes(null);
+            setMembers([]);
           }
         }
       } finally {
@@ -59,7 +110,16 @@ export default function Tickets({ api, admin = false }) {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [api, status, page, refresh]);
+  }, [api, status, ownership, page, refresh]);
+  function filter(nextStatus, nextOwnership) {
+    if (nextStatus === status && nextOwnership === ownership && page === 1)
+      return;
+    setStatus(nextStatus);
+    setOwnership(nextOwnership);
+    setPage(1);
+    setSelected(null);
+    setData(null);
+  }
   async function connect() {
     if (busy) return;
     setBusy(true);
@@ -90,6 +150,7 @@ export default function Tickets({ api, admin = false }) {
       setBusy(false);
     }
   }
+  const loaded = data && data.page === page;
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -99,6 +160,7 @@ export default function Tickets({ api, admin = false }) {
             className="btn-secondary"
             onClick={() => setRefresh((value) => value + 1)}
           >
+            <Icon name="refresh" className="size-4" />
             {t.refresh}
           </button>
           {admin && (
@@ -107,6 +169,7 @@ export default function Tickets({ api, admin = false }) {
               disabled={busy || !mailboxes?.configured}
               onClick={connect}
             >
+              <Icon name="plus" className="size-4" />
               {t.connect}
             </button>
           )}
@@ -115,118 +178,195 @@ export default function Tickets({ api, admin = false }) {
       <Alert success>{notice}</Alert>
       <Alert>{error}</Alert>
       {mailboxes && !mailboxes.configured && <Alert notice>{t.setup}</Alert>}
-      {mailboxes?.results.length > 0 && (
-        <section
-          className="panel divide-y divide-slate-100"
-          aria-label={t.connect}
-        >
-          {mailboxes.results.map((mailbox) => (
-            <div
-              key={mailbox.id}
-              className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm"
-            >
-              <div>
-                <strong className="block wrap-anywhere">{mailbox.email}</strong>
-                <span className="text-slate-500">
-                  {!mailbox.is_active
-                    ? t.disconnected
-                    : mailbox.sync_error
-                      ? t.syncError
-                      : mailbox.last_synced_at
-                        ? `${t.synced}: ${dateText(mailbox.last_synced_at)}`
-                        : t.waiting}
-                </span>
+      {!!mailboxes?.results.length && (
+        <details className="panel overflow-hidden">
+          <summary className="cursor-pointer px-5 py-3 text-sm font-medium text-slate-600">
+            {t.connectedMailboxes}
+            <span className="ms-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs">
+              {mailboxes.results.filter((mailbox) => mailbox.is_active).length}
+            </span>
+          </summary>
+          <div className="divide-y divide-slate-100 border-t border-slate-100">
+            {mailboxes.results.map((mailbox) => (
+              <div
+                key={mailbox.id}
+                className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm"
+              >
+                <div className="min-w-0">
+                  <strong className="block wrap-anywhere">
+                    {mailbox.email}
+                  </strong>
+                  <span
+                    className={`text-xs ${mailbox.sync_error ? "text-amber-700" : "text-slate-500"}`}
+                  >
+                    {!mailbox.is_active
+                      ? t.disconnected
+                      : mailbox.sync_error
+                        ? t.syncError
+                        : mailbox.last_synced_at
+                          ? `${t.synced}: ${timeText(mailbox.last_synced_at)}`
+                          : t.waiting}
+                  </span>
+                </div>
+                {admin && mailbox.is_active && (
+                  <button
+                    className="btn-secondary"
+                    disabled={busy}
+                    onClick={() => disconnect(mailbox.id)}
+                  >
+                    {t.disconnect}
+                  </button>
+                )}
               </div>
-              {admin && mailbox.is_active && (
-                <button
-                  className="btn-secondary"
-                  disabled={busy}
-                  onClick={() => disconnect(mailbox.id)}
-                >
-                  {t.disconnect}
-                </button>
-              )}
-            </div>
-          ))}
-        </section>
+            ))}
+          </div>
+        </details>
       )}
-      <div className="grid gap-3 sm:grid-cols-3" aria-label={t.tickets}>
-        {["pending", "first_replied", "resolved"].map((key) => (
+      <div className="grid grid-cols-3 gap-2 sm:gap-4" aria-label={t.tickets}>
+        {["pending", "first_replied", "resolved"].map((key, index) => (
           <button
             key={key}
             aria-pressed={status === key}
-            className={`panel p-4 text-start ${status === key ? "border-sky-400 bg-sky-50" : ""}`}
-            onClick={() => {
-              setStatus(key);
-              setPage(1);
-              setSelected(null);
-            }}
+            onClick={() => filter(key, ownership)}
+            className={`min-w-0 rounded-xl border p-3 text-start transition sm:p-5 ${status === key ? "border-sky-300 bg-white shadow-sm ring-1 ring-sky-100" : "border-slate-200 bg-white/60 hover:bg-white"}`}
           >
-            <span className="text-sm text-slate-600">{t[key]}</span>
-            <strong className="mt-1 block text-2xl">
-              {data?.counts[key] ?? "–"}
+            <span className="text-xs font-medium text-slate-600 sm:text-sm">
+              {t[key]}
+            </span>
+            <strong
+              className={`mt-2 block text-2xl font-semibold tracking-tight sm:text-3xl ${status === key ? "text-sky-700" : "text-slate-800"}`}
+            >
+              {data?.counts[key] ?? "-"}
             </strong>
+            <span className="mt-2 hidden text-xs text-slate-400 sm:block">
+              {[t.pendingHelp, t.firstRepliedHelp, t.resolvedHelp][index]}
+            </span>
           </button>
         ))}
       </div>
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(18rem,1fr)_minmax(0,2fr)]">
-        <section className="panel overflow-hidden" aria-label={t[status]}>
-          {!data ? (
-            <p className="p-5" role="status">
+      <div
+        className="flex gap-1 overflow-x-auto border-b border-slate-200"
+        aria-label={t.assignee}
+      >
+        {["all", "mine", "unassigned"].map((key) => (
+          <button
+            key={key}
+            aria-pressed={ownership === key}
+            onClick={() => filter(status, key)}
+            className={`shrink-0 border-b-2 px-4 py-3 text-sm font-medium ${ownership === key ? "border-sky-600 text-sky-700" : "border-transparent text-slate-500 hover:text-slate-800"}`}
+          >
+            {t[key]}
+          </button>
+        ))}
+      </div>
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(17rem,0.9fr)_minmax(0,1.7fr)]">
+        <section
+          className="panel min-w-0 overflow-hidden"
+          aria-label={t[status]}
+        >
+          <header className="flex items-center justify-between border-b border-slate-100 px-4 py-4">
+            <h2 className="text-sm font-semibold">{t.conversations}</h2>
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-500">
+              {data?.count ?? "-"}
+            </span>
+          </header>
+          {!loaded ? (
+            <p className="p-5 text-sm text-slate-500" role="status">
               {error || t.loading}
             </p>
           ) : !data.results.length ? (
-            <p className="p-5 text-sm text-slate-500">{t.empty}</p>
+            <div className="space-y-3 px-5 py-12 text-center">
+              <Icon name="mail" className="mx-auto size-8 text-slate-300" />
+              <p className="text-sm text-slate-500">{t.empty}</p>
+            </div>
           ) : (
             <ul className="divide-y divide-slate-100">
               {data.results.map((ticket) => (
                 <li key={ticket.id}>
                   <button
-                    className={`w-full p-4 text-start hover:bg-sky-50 ${selected === ticket.id ? "bg-sky-50" : ""}`}
                     onClick={() => setSelected(ticket.id)}
                     aria-pressed={selected === ticket.id}
+                    className={`w-full border-s-[3px] p-4 text-start transition ${selected === ticket.id ? "border-sky-500 bg-sky-50/70" : "border-transparent hover:bg-slate-50"}`}
                   >
-                    <strong className="block wrap-anywhere">
+                    <div className="mb-3 flex items-center gap-2">
+                      <Avatar
+                        name={ticket.customer_name || ticket.customer_email}
+                        small
+                      />
+                      <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-600">
+                        {ticket.customer_name || ticket.customer_email}
+                      </span>
+                      <span className="text-[10px] text-slate-400">
+                        #{ticket.id}
+                      </span>
+                    </div>
+                    <strong className="block truncate text-sm font-semibold">
                       {ticket.subject}
                     </strong>
-                    <span className="mt-1 block text-sm text-slate-500 wrap-anywhere">
-                      {ticket.customer_name || ticket.customer_email}
-                    </span>
-                    <span className="mt-2 block text-xs text-slate-400 wrap-anywhere">
-                      {ticket.mailbox} · {dateText(ticket.last_message_at)}
-                    </span>
+                    <p className="mt-1 line-clamp-2 text-xs leading-5 text-slate-500">
+                      {ticket.preview}
+                    </p>
+                    <div className="mt-3 flex min-w-0 items-center justify-between gap-2">
+                      <span
+                        className={`truncate rounded-full px-2 py-1 text-[11px] ${ticket.assigned_to ? "bg-sky-100/70 text-sky-800" : "bg-slate-100 text-slate-500"}`}
+                      >
+                        {ticket.assigned_to?.name || t.unassigned}
+                      </span>
+                      <time className="shrink-0 text-[10px] text-slate-400">
+                        {timeText(ticket.last_message_at)}
+                      </time>
+                    </div>
+                    <p className="mt-2 truncate text-[10px] text-slate-400">
+                      {t.lastReply}: <ReplyIdentity reply={ticket.last_reply} />
+                    </p>
                   </button>
                 </li>
               ))}
             </ul>
           )}
-          <div className="flex justify-between border-t border-slate-100 p-3">
+          <footer className="flex items-center justify-between gap-2 border-t border-slate-100 p-3">
             <button
               className="btn-secondary"
               disabled={page === 1}
-              onClick={() => setPage(page - 1)}
+              onClick={() => {
+                setPage(page - 1);
+                setData(null);
+              }}
             >
               {t.previous}
             </button>
+            <span className="text-xs text-slate-400">{page}</span>
             <button
               className="btn-secondary"
               disabled={!data || page * 25 >= data.count}
-              onClick={() => setPage(page + 1)}
+              onClick={() => {
+                setPage(page + 1);
+                setData(null);
+              }}
             >
               {t.next}
             </button>
-          </div>
+          </footer>
         </section>
         {selected ? (
           <Conversation
             key={selected}
             id={selected}
             api={api}
+            account={account}
+            members={members}
+            refreshKey={refresh}
             onChange={() => setRefresh((value) => value + 1)}
           />
         ) : (
-          <section className="panel p-8 text-sm text-slate-500">
-            {t.choose}
+          <section className="panel grid min-h-96 place-content-center gap-4 px-8 py-16 text-center">
+            <span className="mx-auto grid size-16 place-items-center rounded-2xl bg-sky-50 text-sky-500">
+              <Icon name="mail" className="size-8" />
+            </span>
+            <h2 className="text-lg font-semibold text-slate-700">{t.choose}</h2>
+            <p className="mx-auto max-w-xs text-sm leading-6 text-slate-400">
+              {t.chooseHelp}
+            </p>
           </section>
         )}
       </div>
@@ -234,7 +374,7 @@ export default function Tickets({ api, admin = false }) {
   );
 }
 
-function Conversation({ id, api, onChange }) {
+function Conversation({ id, api, account, members, refreshKey, onChange }) {
   const [ticket, setTicket] = useState(null);
   const [body, setBody] = useState("");
   const [error, setError] = useState("");
@@ -258,18 +398,23 @@ function Conversation({ id, api, onChange }) {
         const next = await api.ticket(id, null, controller.signal);
         if (!controller.signal.aborted)
           setTicket((previous) => {
+            if (previous?.assignment_version > next.assignment_version) {
+              next.assigned_to = previous.assigned_to;
+              next.assigned_at = previous.assigned_at;
+              next.assignment_version = previous.assignment_version;
+            }
             if (
-              !previous ||
-              !previous.messages.length ||
+              !previous?.messages.length ||
               !next.messages.length ||
               previous.messages[0].id >= next.messages[0].id
             )
               return next;
-            const oldest = next.messages[0].id;
             return {
               ...next,
               messages: [
-                ...previous.messages.filter((message) => message.id < oldest),
+                ...previous.messages.filter(
+                  (message) => message.id < next.messages[0].id,
+                ),
                 ...next.messages,
               ],
               older_before: previous.older_before,
@@ -289,7 +434,7 @@ function Conversation({ id, api, onChange }) {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [api, id, refresh]);
+  }, [api, id, refresh, refreshKey]);
   async function act(operation) {
     if (actionLock.current) return;
     actionLock.current = true;
@@ -301,8 +446,16 @@ function Conversation({ id, api, onChange }) {
         setRefresh((value) => value + 1);
         onChange();
       }
-    } catch {
-      if (mounted.current) setError(t.actionError);
+    } catch (err) {
+      if (mounted.current) {
+        setError(
+          err.code === "assignment_conflict" ? t.conflict : t.actionError,
+        );
+        if (err.code === "assignment_conflict") {
+          setRefresh((value) => value + 1);
+          onChange();
+        }
+      }
     } finally {
       actionLock.current = false;
       if (mounted.current) setBusy(false);
@@ -342,26 +495,249 @@ function Conversation({ id, api, onChange }) {
       if (mounted.current) setBusy(false);
     }
   }
+  const canManage = ["admin", "manager"].includes(account?.role);
+  const mine = ticket?.assigned_to?.id === account?.id;
+  const available = !ticket?.assigned_to || canManage;
+  function assign(target) {
+    act(async () => {
+      const updated = await api.assignTicket(
+        id,
+        target,
+        ticket.assignment_version,
+      );
+      if (mounted.current) setTicket((value) => ({ ...value, ...updated }));
+    });
+  }
   return (
-    <section className="panel space-y-5 p-5 lg:p-6">
-      <Alert>{error}</Alert>
-      <Alert notice>{notice}</Alert>
+    <section className="panel min-w-0 overflow-hidden">
+      <div className="space-y-3 px-5 pt-4">
+        <Alert>{error}</Alert>
+        <Alert notice>{notice}</Alert>
+      </div>
       {!ticket ? (
-        <p role="status">{error || t.loading}</p>
+        <p className="p-6 text-sm text-slate-500" role="status">
+          {error || t.loading}
+        </p>
       ) : (
         <>
-          <header className="space-y-3">
-            <h2 className="text-xl font-semibold wrap-anywhere">
+          <header className="space-y-4 border-b border-slate-100 px-5 pb-5 pt-3 sm:px-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="text-xs font-medium tracking-wide text-slate-400">
+                  #{ticket.id}
+                </span>
+                <Status value={ticket.status} />
+              </div>
+              <a
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-700 hover:underline"
+                target="_blank"
+                rel="noreferrer"
+                href={`https://mail.google.com/mail/?authuser=${encodeURIComponent(ticket.mailbox)}#all/${encodeURIComponent(ticket.gmail_thread_id)}`}
+              >
+                <Icon name="mail" className="size-3.5" />
+                {t.gmail}
+              </a>
+            </div>
+            <h2 className="text-xl font-semibold leading-8 tracking-tight wrap-anywhere sm:text-2xl">
               {ticket.subject}
             </h2>
-            <p className="text-sm text-slate-500 wrap-anywhere">
-              {ticket.customer_email} · {ticket.mailbox}
-            </p>
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="rounded-md bg-sky-50 px-3 py-1 text-sm text-sky-800">
-                {t[ticket.status]}
+            <div className="flex items-center gap-3">
+              <Avatar name={ticket.customer_name || ticket.customer_email} />
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-slate-700 wrap-anywhere">
+                  {ticket.customer_name || ticket.customer_email}
+                </p>
+                <p className="text-xs text-slate-400 wrap-anywhere">
+                  {ticket.customer_email}
+                </p>
+              </div>
+            </div>
+          </header>
+          <section
+            className="space-y-4 border-b border-slate-200 bg-slate-50/70 px-5 py-4 sm:px-6"
+            aria-label={t.assignee}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <Avatar name={ticket.assigned_to?.name} support small />
+                <div className="min-w-0">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    {t.assignee}
+                  </p>
+                  <p
+                    className="text-sm font-semibold text-slate-700 wrap-anywhere"
+                    data-testid="ticket-assignee"
+                  >
+                    {ticket.assigned_to?.name || t.unassigned}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {!mine && available && (
+                  <button
+                    className="btn-secondary"
+                    disabled={busy || !account}
+                    onClick={() => assign(account.id)}
+                  >
+                    {t.assignMe}
+                  </button>
+                )}
+                {mine && (
+                  <button
+                    className="btn-secondary"
+                    disabled={busy}
+                    onClick={() => assign(null)}
+                  >
+                    {t.release}
+                  </button>
+                )}
+              </div>
+            </div>
+            {ticket.assigned_to && !ticket.assigned_to.is_active && (
+              <p className="text-xs text-amber-700">{t.inactiveAssignee}</p>
+            )}
+            {canManage && (
+              <div>
+                <label
+                  htmlFor="ticket-assignee"
+                  className="mb-1.5 block text-xs font-medium text-slate-500"
+                >
+                  {t.assignTo}
+                </label>
+                <select
+                  id="ticket-assignee"
+                  className="min-h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700"
+                  disabled={busy}
+                  value={ticket.assigned_to?.id || ""}
+                  onChange={(event) =>
+                    assign(
+                      event.target.value ? Number(event.target.value) : null,
+                    )
+                  }
+                >
+                  <option value="">{t.unassigned}</option>
+                  {ticket.assigned_to &&
+                    !members.some(
+                      (member) => member.id === ticket.assigned_to.id,
+                    ) && (
+                      <option value={ticket.assigned_to.id} disabled>
+                        {ticket.assigned_to.name}
+                      </option>
+                    )}
+                  {members.map((member) => (
+                    <option key={member.id} value={member.id}>
+                      {member.name}
+                      {member.name !== member.email ? ` (${member.email})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div className="flex flex-wrap justify-between gap-x-4 gap-y-2 text-[11px] text-slate-500">
+              <span>
+                {t.lastReply}:{" "}
+                <strong className="font-medium text-slate-700">
+                  <ReplyIdentity reply={ticket.last_reply} />
+                </strong>
+                {ticket.last_reply && ` / ${timeText(ticket.last_reply.at)}`}
               </span>
+              {ticket.assigned_at && (
+                <span>
+                  {t.assignedSince}: {timeText(ticket.assigned_at)}
+                </span>
+              )}
+            </div>
+          </section>
+          <div className="space-y-5 bg-slate-50/30 p-4 sm:p-6">
+            {ticket.older_before && (
+              <button className="btn-secondary" disabled={busy} onClick={older}>
+                {t.older}
+              </button>
+            )}
+            <ol className="space-y-5">
+              {ticket.messages.map((message) => (
+                <li
+                  key={message.id}
+                  className={`rounded-xl border shadow-sm ${message.is_outbound ? "border-sky-200/70 bg-sky-50/50" : "border-slate-200 bg-white"}`}
+                >
+                  <div
+                    className={`flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 ${message.is_outbound ? "border-sky-100" : "border-slate-100"}`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Avatar
+                        name={message.agent?.name || message.sender_email}
+                        support={message.is_outbound}
+                        small
+                      />
+                      <strong className="text-xs font-medium text-slate-700 wrap-anywhere">
+                        {message.agent?.name || message.sender_email}
+                      </strong>
+                      <span className="text-[10px] text-slate-400">
+                        {message.is_outbound ? t.support : t.customer}
+                      </span>
+                    </div>
+                    <time
+                      dateTime={message.occurred_at}
+                      className="text-[10px] text-slate-400"
+                    >
+                      {timeText(message.occurred_at)}
+                    </time>
+                  </div>
+                  <div className="space-y-3 p-4">
+                    <p className="whitespace-pre-wrap text-sm leading-7 text-slate-700 wrap-anywhere">
+                      {message.body}
+                    </p>
+                    {message.has_attachments && (
+                      <p className="text-xs text-slate-500">{t.attachments}</p>
+                    )}
+                    {message.body_truncated && (
+                      <p className="text-xs text-slate-500">{t.truncated}</p>
+                    )}
+                    {["sending", "uncertain"].includes(message.delivery) && (
+                      <p role="status" className="text-sm text-amber-800">
+                        {t.uncertain}
+                      </p>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </div>
+          <form
+            onSubmit={send}
+            className="space-y-3 border-t border-slate-200 bg-white p-5 sm:p-6"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="ticket-reply" className="text-sm font-semibold">
+                {t.reply}
+              </label>
+              <span className="text-[11px] text-slate-400 wrap-anywhere">
+                {ticket.mailbox}
+              </span>
+            </div>
+            <textarea
+              id="ticket-reply"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50/50 p-4 text-sm leading-6 outline-none transition focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-100 disabled:opacity-50"
+              rows="5"
+              maxLength={20000}
+              required
+              disabled={busy || !ticket.mailbox_active}
+              value={body}
+              onChange={(event) => setBody(event.target.value)}
+            />
+            <p className="text-xs leading-5 text-slate-400">
+              {ticket.mailbox_active ? t.replyHelp : t.mailboxDisconnected}
+            </p>
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <button
+                className="btn-primary"
+                disabled={busy || !ticket.mailbox_active || !body.trim()}
+              >
+                <Icon name="mail" className="size-4" />
+                {busy ? t.sending : t.send}
+              </button>
+              <button
+                type="button"
                 className="btn-secondary"
                 disabled={busy}
                 onClick={() =>
@@ -373,75 +749,10 @@ function Conversation({ id, api, onChange }) {
                   )
                 }
               >
+                <Icon name="check" className="size-4" />
                 {ticket.status === "resolved" ? t.reopen : t.resolve}
               </button>
-              <a
-                className="text-sm text-brand-600 underline"
-                target="_blank"
-                rel="noreferrer"
-                href={`https://mail.google.com/mail/?authuser=${encodeURIComponent(ticket.mailbox)}#all/${encodeURIComponent(ticket.gmail_thread_id)}`}
-              >
-                {t.gmail}
-              </a>
             </div>
-          </header>
-          {ticket.older_before && (
-            <button className="btn-secondary" disabled={busy} onClick={older}>
-              {t.older}
-            </button>
-          )}
-          <ol className="space-y-4">
-            {ticket.messages.map((message) => (
-              <li
-                key={message.id}
-                className={`rounded-xl border p-4 ${message.is_outbound ? "border-sky-100 bg-sky-50/50" : "border-slate-200"}`}
-              >
-                <div className="mb-3 flex flex-wrap justify-between gap-2 text-xs text-slate-500">
-                  <strong className="wrap-anywhere">
-                    {message.sender_email}
-                  </strong>
-                  <time>{dateText(message.occurred_at)}</time>
-                </div>
-                <p className="whitespace-pre-wrap text-sm leading-6 wrap-anywhere">
-                  {message.body}
-                </p>
-                {message.has_attachments && (
-                  <p className="mt-3 text-xs text-slate-500">{t.attachments}</p>
-                )}
-                {message.body_truncated && (
-                  <p className="mt-3 text-xs text-slate-500">{t.truncated}</p>
-                )}
-                {["sending", "uncertain"].includes(message.delivery) && (
-                  <p role="status" className="mt-3 text-sm text-amber-800">
-                    {t.uncertain}
-                  </p>
-                )}
-              </li>
-            ))}
-          </ol>
-          <form
-            onSubmit={send}
-            className="space-y-3 border-t border-slate-100 pt-5"
-          >
-            <label htmlFor="ticket-reply" className="block text-sm font-medium">
-              {t.reply}
-            </label>
-            <textarea
-              id="ticket-reply"
-              className="w-full rounded-lg border border-slate-300 p-3 text-sm focus:border-sky-500"
-              rows="5"
-              maxLength={20000}
-              required
-              disabled={busy || !ticket.mailbox_active}
-              value={body}
-              onChange={(event) => setBody(event.target.value)}
-            />
-            <button
-              className="btn-primary"
-              disabled={busy || !ticket.mailbox_active || !body.trim()}
-            >
-              {busy ? t.sending : t.send}
-            </button>
           </form>
         </>
       )}

@@ -4,7 +4,8 @@ from uuid import UUID
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Count, OuterRef, Subquery
+from django.db.models.functions import Substr
 from django.shortcuts import get_object_or_404, redirect
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError as APIValidationError
@@ -14,36 +15,70 @@ from apps.accounts.permissions import HasActiveOrganization, IsOrganizationAdmin
 from apps.accounts.views import SessionAccountView
 from apps.accounts.organization_access import lock_admin_organization
 from . import gmail
-from .models import GmailMailbox, Ticket
+from .models import GmailMailbox, Ticket, TicketMessage
 from .services import reply
 from .access import lock_member
+from .assignment import AssignmentConflict, assign_ticket, eligible_members
+
+
+def member_data(member):
+    if member is None:
+        return None
+    return {"id": member.pk, "name": member.get_full_name().strip() or member.email,
+            "email": member.email, "is_active": member.is_active and member.email_verified_at is not None}
+
+
+def ticket_queryset():
+    last = TicketMessage.objects.filter(ticket_id=OuterRef("pk"), is_outbound=True,
+        delivery="sent").order_by("-occurred_at", "-pk")
+    return Ticket.objects.select_related("mailbox", "assigned_to").annotate(
+        preview=Substr(Subquery(TicketMessage.objects.filter(ticket_id=OuterRef("pk")).order_by("-occurred_at", "-pk").values("body")[:1]), 1, 160),
+        last_reply_at=Subquery(last.values("occurred_at")[:1]),
+        last_reply_agent_id=Subquery(last.values("agent_id")[:1]),
+        last_reply_first_name=Subquery(last.values("agent__first_name")[:1]),
+        last_reply_last_name=Subquery(last.values("agent__last_name")[:1]),
+        last_reply_email=Subquery(last.values("agent__email")[:1]))
 
 
 def ticket_data(ticket):
     return {"id": ticket.pk, "subject": ticket.subject, "customer_email": ticket.customer_email,
         "customer_name": ticket.customer_name, "status": ticket.status, "mailbox": ticket.mailbox.email,
+        "preview": ticket.preview or "",
         "last_message_at": ticket.last_message_at, "first_replied_at": ticket.first_replied_at,
-        "mailbox_active": ticket.mailbox.is_active, "gmail_thread_id": ticket.gmail_thread_id}
+        "mailbox_active": ticket.mailbox.is_active, "gmail_thread_id": ticket.gmail_thread_id,
+        "assigned_to": member_data(ticket.assigned_to), "assigned_at": ticket.assigned_at,
+        "assignment_version": ticket.assignment_version,
+        "last_reply": {"at": ticket.last_reply_at, "agent": {
+            "id": ticket.last_reply_agent_id,
+            "name": " ".join(filter(None, [ticket.last_reply_first_name, ticket.last_reply_last_name])).strip() or ticket.last_reply_email,
+            "email": ticket.last_reply_email} if ticket.last_reply_agent_id else None} if ticket.last_reply_at else None}
 
 
 def message_data(message):
     return {"id": message.pk, "body": message.body, "sender_email": message.sender_email,
         "is_outbound": message.is_outbound, "delivery": message.delivery,
         "occurred_at": message.occurred_at, "has_attachments": message.has_attachments,
-        "body_truncated": message.body_truncated}
+        "body_truncated": message.body_truncated, "agent": member_data(message.agent)}
 
 
 class TicketView(SessionAccountView):
     permission_classes = [HasActiveOrganization]
 
     def get_ticket(self, request, pk):
-        return get_object_or_404(Ticket.objects.select_related("mailbox"), pk=pk,
+        return get_object_or_404(ticket_queryset(), pk=pk,
                                  organization_id=request.user.organization_id)
 
 
 class TicketList(TicketView):
     def get(self, request):
         tickets = Ticket.objects.filter(organization_id=request.user.organization_id)
+        ownership = request.query_params.get("ownership", "all")
+        if ownership == "mine":
+            tickets = tickets.filter(assigned_to=request.user)
+        elif ownership == "unassigned":
+            tickets = tickets.filter(assigned_to__isnull=True)
+        elif ownership != "all":
+            raise APIValidationError("Invalid ownership filter.")
         counts = {key: 0 for key in Ticket.Status.values}
         counts.update({row["status"]: row["total"] for row in tickets.values("status").annotate(total=Count("pk"))})
         status = request.query_params.get("status", "pending")
@@ -53,7 +88,7 @@ class TicketList(TicketView):
             page = max(1, int(request.query_params.get("page", 1)))
         except ValueError:
             raise APIValidationError("Invalid page.")
-        rows = tickets.filter(status=status).select_related("mailbox").order_by("-last_message_at", "-pk")
+        rows = ticket_queryset().filter(pk__in=tickets.filter(status=status).values("pk")).order_by("-last_message_at", "-pk")
         offset = (page - 1) * 25
         return Response({"counts": counts, "count": counts[status], "page": page,
                          "results": [ticket_data(ticket) for ticket in rows[offset:offset + 25]]})
@@ -64,7 +99,7 @@ class TicketDetail(TicketView):
         ticket = self.get_ticket(request, pk)
         # Bound large threads; older messages can be paged by their primary key.
         before = request.query_params.get("before")
-        messages = ticket.messages.all()
+        messages = ticket.messages.select_related("agent")
         if before:
             try:
                 messages = messages.filter(pk__lt=int(before))
@@ -99,6 +134,28 @@ class TicketReply(TicketView):
         except (ValidationError, ValueError):
             raise APIValidationError("Reply could not be submitted.")
         return Response(message_data(message), status=202 if message.delivery in ("sending", "uncertain") else 200)
+
+
+class TicketAssignment(TicketView):
+    def patch(self, request, pk):
+        if not isinstance(request.data, dict) or set(request.data) != {"assigned_to", "expected_version"}:
+            raise APIValidationError("Assignee and expected_version are required.")
+        target, version = request.data["assigned_to"], request.data["expected_version"]
+        if (target is not None and (type(target) is not int or target < 1)) or type(version) is not int or version < 0:
+            raise APIValidationError("Invalid assignee or version.")
+        try:
+            assign_ticket(request.user, pk, target, version)
+        except AssignmentConflict:
+            return Response({"code": "assignment_conflict"}, status=409)
+        except ValidationError:
+            raise APIValidationError("Choose an active organization member.")
+        return Response(ticket_data(self.get_ticket(request, pk)))
+
+
+class TicketAssignees(TicketView):
+    def get(self, request):
+        return Response({"results": [member_data(member) for member in
+            eligible_members(request.user.organization_id).order_by("first_name", "last_name", "email", "pk")]})
 
 
 class MailboxList(TicketView):

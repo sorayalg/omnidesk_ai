@@ -204,9 +204,11 @@ export default function Dashboard({ api, config }) {
                   ? copy.overviewHelp
                   : view === "team"
                     ? copy.teamHelp
-                    : view === "organization"
-                      ? copy.orgHelp
-                      : copy.workspaceAccess}
+                    : view === "tickets"
+                      ? ticketCopy.inbox
+                      : view === "organization"
+                        ? copy.orgHelp
+                        : copy.workspaceAccess}
               </p>
             </div>
             {(view === "overview" || view === "team") && (
@@ -312,7 +314,9 @@ export default function Dashboard({ api, config }) {
               </section>
             </>
           )}
-          {view === "tickets" && allowed && <Tickets api={api} admin />}
+          {view === "tickets" && allowed && (
+            <Tickets api={api} admin account={account} />
+          )}
           {view === "team" && (
             <>
               {account && (

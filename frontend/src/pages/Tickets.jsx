@@ -14,7 +14,7 @@ export default function TicketsPage({ api, config }) {
       <h1 className="text-3xl font-bold">{t.tickets}</h1>
       <Alert>{error}</Alert>
       {account?.can_access_workspace && (
-        <Tickets api={api} admin={account.role === "admin"} />
+        <Tickets api={api} admin={account.role === "admin"} account={account} />
       )}
     </div>
   );

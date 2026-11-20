@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createApi, ApiError } from "../src/api.js";
 
 const urls = {
+  tickets: "/api/tickets/",
   presence: "/api/accounts/presence/",
   members: "/api/accounts/members/",
   csrf: "/api/accounts/csrf/",
@@ -11,6 +12,29 @@ const urls = {
   me: "/api/accounts/me/",
   invitations: "/api/invitations/",
 };
+
+test("ticket assignment sends version and CSRF while filters stay in the shared inbox", async () => {
+  const calls = [];
+  const api = createApi(urls, async (url, options) => {
+    calls.push({ url, ...options });
+    return Response.json(
+      url === urls.csrf ? { csrf_token: "fresh" } : { assigned_to: { id: 7 } },
+    );
+  });
+  await api.assignTicket(3, 7, 2);
+  assert.equal(calls[1].url, "/api/tickets/3/assignment/");
+  assert.equal(calls[1].method, "PATCH");
+  assert.equal(calls[1].headers["X-CSRFToken"], "fresh");
+  assert.deepEqual(JSON.parse(calls[1].body), {
+    assigned_to: 7,
+    expected_version: 2,
+  });
+  await api.tickets("pending", 1, undefined, "mine");
+  assert.equal(
+    calls[2].url,
+    "/api/tickets/?status=pending&page=1&ownership=mine",
+  );
+});
 
 test("login and logout obtain fresh CSRF tokens and keep passwords out of URLs", async () => {
   const calls = [];

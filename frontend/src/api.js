@@ -47,10 +47,10 @@ export function createApi(urls, fetcher = (...args) => fetch(...args)) {
   }
 
   return {
-    tickets: async (status, page = 1, signal) =>
+    tickets: async (status, page = 1, signal, ownership = "all") =>
       (
         await request(
-          `${urls.tickets}?status=${encodeURIComponent(status)}&page=${page}`,
+          `${urls.tickets}?status=${encodeURIComponent(status)}&page=${page}&ownership=${encodeURIComponent(ownership)}`,
           { signal },
         )
       ).json(),
@@ -63,6 +63,16 @@ export function createApi(urls, fetcher = (...args) => fetch(...args)) {
       ).json(),
     ticketStatus: (id, status) =>
       mutation(`${urls.tickets}${id}/`, { status }, "PATCH"),
+    ticketAssignees: async (signal) =>
+      (await request(`${urls.tickets}assignees/`, { signal })).json(),
+    assignTicket: async (id, assigned_to, expected_version) =>
+      (
+        await mutation(
+          `${urls.tickets}${id}/assignment/`,
+          { assigned_to, expected_version },
+          "PATCH",
+        )
+      ).json(),
     reply: async (id, body, request_id) =>
       (
         await mutation(`${urls.tickets}${id}/reply/`, { body, request_id })

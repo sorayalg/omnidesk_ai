@@ -76,6 +76,12 @@ export const copy = {
   ),
   membersEmpty: gettext("No members to display."),
   lastLogin: gettext("Last sign-in"),
+  presence: gettext("Presence"),
+  online: gettext("Online"),
+  offline: gettext("Offline"),
+  presenceHelp: gettext(
+    "Online status is approximate and may update with a delay.",
+  ),
   neverSignedIn: gettext("Never signed in"),
   unverified: gettext("Email not verified"),
   unnamedMember: gettext("Name not provided"),

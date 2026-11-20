@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createApi, ApiError } from "../src/api.js";
 
 const urls = {
+  presence: "/api/accounts/presence/",
   members: "/api/accounts/members/",
   csrf: "/api/accounts/csrf/",
   login: "/api/accounts/login/",
@@ -117,4 +118,24 @@ test("member directory uses a read-only same-origin request with cancellation", 
     return Response.json({ count: 51, results: [] });
   });
   assert.equal((await api.listMembers(2, controller.signal)).count, 51);
+});
+
+test("presence sends no user identity and forwards cancellation through CSRF and POST", async () => {
+  const controller = new AbortController();
+  const calls = [];
+  const api = createApi(urls, async (url, options) => {
+    calls.push({ url, ...options });
+    return url === urls.csrf
+      ? Response.json({ csrf_token: "fresh-token" })
+      : new Response(null, { status: 204 });
+  });
+  await api.heartbeat(controller.signal);
+  assert.deepEqual(
+    calls.map((call) => call.url),
+    [urls.csrf, urls.presence],
+  );
+  assert.equal(calls[1].method, "POST");
+  assert.equal(calls[1].body, "{}");
+  assert.equal(calls[1].headers["X-CSRFToken"], "fresh-token");
+  for (const call of calls) assert.equal(call.signal, controller.signal);
 });

@@ -48,7 +48,7 @@ class OrganizationMembersAPITests(TestCase):
         self.assertEqual(results[inactive.pk]["status"], "inactive")
         self.assertEqual(results[unverified.pk]["status"], "unverified")
         for row in results.values():
-            self.assertEqual(set(row), {"id", "first_name", "last_name", "email", "role", "status", "last_login"})
+            self.assertEqual(set(row), {"id", "first_name", "last_name", "email", "role", "status", "last_login", "presence"})
 
     def test_organization_query_cannot_expose_another_organizations_members_or_staff(self):
         other = Organization.objects.create(name="Beta", is_active=True)

@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { copy } from "../messages";
+import { useStopPresence } from "./PresenceProvider";
 
 export function Icon({ name, className = "size-5" }) {
   const paths = {
@@ -63,6 +64,7 @@ export function Alert({ children, success = false, notice = false }) {
 }
 
 export function SignOut({ api, config, onError, className = "btn-secondary" }) {
+  const stopPresence = useStopPresence();
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   async function signOut() {
@@ -71,6 +73,7 @@ export function SignOut({ api, config, onError, className = "btn-secondary" }) {
     setBusy(true);
     try {
       await api.logout();
+      stopPresence();
       window.location.replace(config.urls.loginPage);
     } catch {
       onError(copy.logoutError);

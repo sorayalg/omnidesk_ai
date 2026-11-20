@@ -20,9 +20,10 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import CustomUser
-from .permissions import IsOrganizationAdmin
+from .permissions import HasActiveOrganization, IsOrganizationAdmin
+from .presence import end_session, heartbeat, member_presence
 from .serializers import OrganizationMemberSerializer
-from .serializers import LoginSerializer
+from .serializers import LoginSerializer, StrictSerializer
 from .throttling import LoginThrottle
 from apps.subscriptions.models import Subscription
 from .serializers import EmailVerificationSerializer, OrganizationSignupSerializer, ResendVerificationSerializer
@@ -72,7 +73,22 @@ class LoginView(SessionAccountView):
 
 class LogoutView(SessionAccountView):
     def post(self, request):
+        user, session_key = request.user, request.session.session_key
         logout(request)
+        end_session(user, session_key)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class PresenceHeartbeatView(SessionAccountView):
+    permission_classes = [HasActiveOrganization]
+    http_method_names = ["post", "options"]
+
+    def post(self, request):
+        # Identity is exclusively session-owned; reject impersonation fields.
+        serializer = StrictSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        if not heartbeat(request.user, request.session.session_key):
+            return Response({"detail": "Presence temporarily unavailable."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -116,7 +132,8 @@ class OrganizationMemberListView(SessionAccountView):
         ).order_by("last_name", "first_name", "pk")
         paginator = OrganizationMemberPagination()
         page = paginator.paginate_queryset(members, request, view=self)
-        return paginator.get_paginated_response(OrganizationMemberSerializer(page, many=True).data)
+        presence = member_presence(request.user.organization_id, page)
+        return paginator.get_paginated_response(OrganizationMemberSerializer(page, many=True, context={"presence": presence}).data)
 
 
 class PublicOnboardingView(APIView):

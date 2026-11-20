@@ -17,14 +17,15 @@ export function createApi(urls, fetcher = (...args) => fetch(...args)) {
     return response;
   }
 
-  async function post(url, data) {
+  async function post(url, data, signal) {
     // Obtain a fresh token for every mutation, including after session rotation.
-    const tokenResponse = await request(urls.csrf);
+    const tokenResponse = await request(urls.csrf, { signal });
     const { csrf_token: token } = await tokenResponse.json();
     if (typeof token !== "string" || !token)
       throw new Error("Missing CSRF token");
     await request(url, {
       method: "POST",
+      signal,
       headers: { "Content-Type": "application/json", "X-CSRFToken": token },
       body: JSON.stringify(data),
     });
@@ -44,6 +45,7 @@ export function createApi(urls, fetcher = (...args) => fetch(...args)) {
     login: (email, password) =>
       post(urls.login, { email: email.trim(), password }),
     logout: () => post(urls.logout, {}),
+    heartbeat: (signal) => post(urls.presence, {}, signal),
     invite: (email, role) =>
       post(urls.invitations, { email: email.trim(), role }),
     cancel: (id) =>

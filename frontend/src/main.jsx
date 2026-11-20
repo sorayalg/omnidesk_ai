@@ -6,6 +6,7 @@ import Login from "./pages/Login";
 import Account from "./pages/Account";
 import Dashboard from "./pages/Dashboard";
 import { copy } from "./messages";
+import { PresenceProvider } from "./components/PresenceProvider";
 import "./styles.css";
 
 class ErrorBoundary extends Component {
@@ -34,6 +35,8 @@ const Page = { login: Login, account: Account, dashboard: Dashboard }[
 ];
 createRoot(document.getElementById("app")).render(
   <ErrorBoundary>
-    <Page api={api} config={config} />
+    <PresenceProvider api={api} config={config}>
+      <Page api={api} config={config} />
+    </PresenceProvider>
   </ErrorBoundary>,
 );

@@ -37,11 +37,30 @@ function Status({ status }) {
   );
 }
 
-export default function Members({ api, allowed, onDenied }) {
+function Presence({ value }) {
+  const label =
+    value === "online"
+      ? copy.online
+      : value === "offline"
+        ? copy.offline
+        : copy.unavailable;
+  return (
+    <span className="inline-flex items-center gap-2 whitespace-nowrap text-sm">
+      <span
+        aria-hidden="true"
+        className={`size-2 rounded-full ${value === "online" ? "bg-emerald-500" : "bg-slate-300"}`}
+      />
+      {label}
+    </span>
+  );
+}
+
+export default function Members({ api, allowed, onDenied, pollInterval }) {
   const { data, page, error, loading, refresh, previous, next } = useMembers(
     api,
     allowed,
     onDenied,
+    pollInterval,
   );
   const disabled = !allowed || loading;
   return (
@@ -53,6 +72,9 @@ export default function Members({ api, allowed, onDenied }) {
           </h2>
           <p className="mt-1.5 text-sm leading-6 text-slate-500">
             {copy.membersHelp}
+          </p>
+          <p className="mt-1 text-sm leading-6 text-slate-500">
+            {copy.presenceHelp}
           </p>
         </div>
         <button
@@ -98,6 +120,7 @@ export default function Members({ api, allowed, onDenied }) {
                     copy.email,
                     copy.role,
                     copy.status,
+                    copy.presence,
                     copy.lastLogin,
                   ].map((label) => (
                     <th
@@ -129,6 +152,9 @@ export default function Members({ api, allowed, onDenied }) {
                     </td>
                     <td className="px-6 py-5">
                       <Status status={member.status} />
+                    </td>
+                    <td className="px-6 py-5">
+                      <Presence value={member.presence} />
                     </td>
                     <td className="whitespace-nowrap px-6 py-5">
                       <LastLogin value={member.last_login} />

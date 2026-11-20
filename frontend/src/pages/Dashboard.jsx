@@ -324,7 +324,12 @@ export default function Dashboard({ api, config }) {
                   </dl>
                 </section>
               )}
-              <Members api={api} allowed={allowed} onDenied={onDenied} />
+              <Members
+                api={api}
+                allowed={allowed}
+                onDenied={onDenied}
+                pollInterval={config.presenceInterval}
+              />
               <Invitations
                 controller={invitations}
                 allowed={allowed}

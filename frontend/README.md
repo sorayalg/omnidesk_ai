@@ -51,6 +51,9 @@ before Django page tests or `collectstatic` when working outside Docker.
 - `src/hooks/`: account fetching and invitation state, with request cancellation.
 - `src/components/Members.jsx`: the read-only organization directory with its own
   pagination, loading/error states, and last sign-in timestamps.
+- `src/components/PresenceProvider.jsx` and `src/presence.js`: session-authenticated
+  heartbeats with cleanup on logout and no overlapping requests. The Members
+  table polls while visible and shows availability separately from account status.
 - `src/api.js`: same-origin requests and fresh CSRF tokens for every mutation.
 - `src/messages.js`: English source strings and Django gettext hooks.
 - `src/styles.css`: Tailwind theme, utilities, and shared component styles.

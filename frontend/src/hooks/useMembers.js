@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { copy } from "../messages";
 
-export function useMembers(api, allowed, onDenied) {
+export function useMembers(api, allowed, onDenied, pollInterval = 30000) {
   const [data, setData] = useState(null);
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
@@ -15,15 +15,24 @@ export function useMembers(api, allowed, onDenied) {
       return;
     }
     const controller = new AbortController();
-    setData(null);
-    setLoading(true);
-    setError("");
-    api
-      .listMembers(page, controller.signal)
-      .then((response) => {
-        if (!controller.signal.aborted) setData(response);
-      })
-      .catch((failure) => {
+    let timer;
+    let inFlight = false;
+    async function load(background = false) {
+      if (inFlight || controller.signal.aborted) return;
+      inFlight = true;
+      clearTimeout(timer);
+      if (!background) {
+        setData(null);
+        setLoading(true);
+        setError("");
+      }
+      try {
+        const response = await api.listMembers(page, controller.signal);
+        if (!controller.signal.aborted) {
+          setData(response);
+          setError("");
+        }
+      } catch (failure) {
         if (controller.signal.aborted) return;
         if (failure.status === 401 || failure.status === 403) {
           setData(null);
@@ -31,14 +40,43 @@ export function useMembers(api, allowed, onDenied) {
         } else if (failure.status === 404 && page > 1) {
           setPage(1);
         } else {
+          // Old online indicators are not trustworthy after a failed refresh.
+          setData((previous) =>
+            previous
+              ? {
+                  ...previous,
+                  results: previous.results.map((member) => ({
+                    ...member,
+                    presence: "unknown",
+                  })),
+                }
+              : null,
+          );
           setError(copy.membersError);
         }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [api, allowed, page, revision, onDenied]);
+      } finally {
+        inFlight = false;
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          timer = setTimeout(poll, pollInterval);
+        }
+      }
+    }
+    function poll() {
+      if (document.visibilityState === "visible") load(true);
+      else timer = setTimeout(poll, pollInterval);
+    }
+    function becameVisible() {
+      if (document.visibilityState === "visible") load(true);
+    }
+    load();
+    document.addEventListener("visibilitychange", becameVisible);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", becameVisible);
+    };
+  }, [api, allowed, page, revision, onDenied, pollInterval]);
 
   return {
     data,

@@ -218,6 +218,58 @@ class FrontendBrowserTests(StaticLiveServerTestCase):
             expect(page.get_by_role("button", name="Invite a teammate", exact=True)).to_be_disabled()
             browser.close()
 
+    def test_presence_heartbeat_and_automatic_directory_refresh(self):
+        member = CustomUser.objects.create_user(
+            "online@example.com", first_name="Online", last_name="Teammate",
+            organization=self.organization, role="agent", is_active=True,
+            email_verified_at=timezone.now(),
+        )
+        with sync_playwright() as playwright:
+            browser = self.launch(playwright)
+            page = browser.new_page()
+            page.clock.install()
+            heartbeats = []
+            remote_online = True
+
+            def heartbeat(route):
+                self.assertEqual(route.request.method, "POST")
+                self.assertEqual(route.request.post_data_json, {})
+                self.assertTrue(route.request.headers.get("x-csrftoken"))
+                heartbeats.append(route.request)
+                route.fulfill(status=204)
+
+            def members(route):
+                response = route.fetch()
+                data = response.json()
+                for row in data["results"]:
+                    row["presence"] = "online" if row["id"] == self.admin.pk or (row["id"] == member.pk and remote_online) else "offline"
+                route.fulfill(response=response, json=data)
+
+            page.route("**/api/accounts/presence/", heartbeat)
+            page.route("**/api/accounts/members/**", members)
+            page.goto(self.live_server_url + "/login/")
+            self.assertEqual(len(heartbeats), 0)
+            with page.expect_response("**/api/accounts/presence/"):
+                self.login(page)
+            page.wait_for_url("**/dashboard/")
+            page.get_by_role("navigation").get_by_role("link", name="Team", exact=True).click()
+            table = page.get_by_role("table", name="Members", exact=True)
+            row = table.get_by_role("row").filter(has_text="online@example.com")
+            expect(row.get_by_role("cell", name="Online", exact=True)).to_be_visible()
+            expect(row.get_by_role("cell", name="Active", exact=True)).to_be_visible()
+            remote_online = False
+            with page.expect_request("**/api/accounts/presence/"):
+                page.clock.fast_forward(31000)
+            expect(row.get_by_role("cell", name="Offline", exact=True)).to_be_visible()
+            expect(row.get_by_role("cell", name="Active", exact=True)).to_be_visible()
+            self.assertGreaterEqual(len(heartbeats), 2)
+            page.get_by_role("button", name="Sign out", exact=True).click()
+            page.wait_for_url("**/login/")
+            count = len(heartbeats)
+            page.clock.fast_forward(61000)
+            self.assertEqual(len(heartbeats), count)
+            browser.close()
+
 
 if __name__ == "__main__":
     raise SystemExit(bool(DiscoverRunner(verbosity=1).run_tests(["__main__.FrontendBrowserTests"])))

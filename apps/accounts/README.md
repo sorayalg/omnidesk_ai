@@ -25,7 +25,8 @@ Responses use `Cache-Control: no-store` and standard page-number pagination:
       "email": "alex@example.com",
       "role": "admin",
       "status": "active",
-      "last_login": null
+      "last_login": null,
+      "presence": "offline"
     }
   ]
 }
@@ -41,6 +42,9 @@ key. Request another page with `?page=2`; an invalid page returns `404`.
 - `last_login`: the latest successful Django login as an ISO 8601 timestamp, or
   `null` when there has been none. It does not measure working hours or logout
   time. The React directory displays timestamps in the browser's local timezone.
+- `presence`: `online` for a recent browser heartbeat, `offline` when none is
+  current, or `unknown` when Redis is unavailable. Inactive/unverified accounts
+  always show offline. Account activation and presence are independent columns.
 
 Password hashes, verification tokens, permissions, and internal account fields
 are excluded from both the query projection and response schema.
@@ -50,10 +54,43 @@ own pagination and Refresh action. Member queries run only while Team is open,
 abort on navigation, and hide protected results if access is revoked. Accepted
 invitations appear in Members after refreshing the directory.
 
+## Browser presence
+
+`POST /api/accounts/presence/` accepts an empty JSON object (`{}`). A valid session,
+CSRF token, verified active organization account, active organization, and valid
+subscription are required. All organization roles can report their own presence;
+the member directory remains admin-only. Identity fields are rejected. Success
+returns `204`; Redis failure returns `503` without changing authentication.
+
+The authenticated React app sends a heartbeat immediately and then every 30
+seconds after a response. The login page sends none. Expired or revoked sessions
+stop heartbeats; transient failures retry. Logout stops the current tab's loop
+and removes only that session's presence entry, leaving other devices online.
+Closing a browser or losing connectivity relies on expiry rather than unload
+requests. Hidden or suspended tabs may be throttled by the browser.
+
+Redis sorted sets hold session fingerprints with a 90-second deadline, using
+Redis's own clock and atomic writes. Keys include the organization and user IDs;
+raw session IDs, passwords, and login tokens are never stored. Reads are batched
+for each directory page and never extend presence. Expired sessions are pruned
+on writes, and idle user keys expire automatically. No database migrations or
+per-heartbeat user writes are needed.
+
+The Team directory polls every 30 seconds while visible, refreshes on return to
+the tab, and preserves its rows during background updates. Failed polling marks
+old presence values unavailable. A Redis outage does not prevent member listing
+or logout. If cleanup fails during logout, an old entry can remain until expiry.
+Status changes may take up to the expiry window plus a polling interval to show;
+this is approximate browser availability, not proof of attention or working time.
+
+Configure `PRESENCE_REDIS_URL` for the private shared Redis service (Compose
+default: `redis://redis:6379/1`). Presence uses an isolated key prefix and does not
+change the existing application cache or throttle configuration.
+
 ## Validation
 
 ```sh
-docker compose run --rm --no-deps web python manage.py test apps.accounts.test_members_api apps.invitations --noinput
+docker compose run --rm --no-deps web python manage.py test apps.accounts.test_members_api apps.accounts.test_presence apps.invitations --noinput
 ```
 
 Frontend build, unit tests, and the optional browser regression check are

@@ -157,3 +157,10 @@ REST_FRAMEWORK = {
     "NUM_PROXIES": 0,
     "DEFAULT_PERMISSION_CLASSES": ["apps.accounts.permissions.HasActiveOrganization"],
 }
+
+# Presence is ephemeral and shared across web workers; default throttles keep
+# their existing cache configuration. Never store authentication tokens here.
+PRESENCE_REDIS_URL = os.getenv("PRESENCE_REDIS_URL", "redis://redis:6379/1")
+PRESENCE_KEY_PREFIX = "omnidesk:presence:v1"
+PRESENCE_TIMEOUT = 90
+PRESENCE_INTERVAL = 30

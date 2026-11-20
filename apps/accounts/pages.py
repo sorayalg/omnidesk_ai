@@ -1,4 +1,5 @@
 from django.core.exceptions import PermissionDenied
+from django.conf import settings
 from django.http import HttpResponse
 from django.shortcuts import redirect, render
 from django.templatetags.static import static
@@ -24,6 +25,7 @@ def render_account_page(request, page):
     }
     config = {
         "page": page,
+        "presenceInterval": settings.PRESENCE_INTERVAL * 1000,
         "logoUrl": static("accounts/images/omnidesk-logo.png"),
         "urls": {
             "csrf": reverse("accounts:csrf"),
@@ -31,6 +33,7 @@ def render_account_page(request, page):
             "logout": reverse("accounts:logout"),
             "me": reverse("accounts:me"),
             "members": reverse("accounts:members"),
+            "presence": reverse("accounts:presence"),
             "invitations": reverse("invitations:list-create"),
             "workspace": reverse("workspace"),
             "dashboard": reverse("dashboard"),

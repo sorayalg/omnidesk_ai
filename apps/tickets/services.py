@@ -1,5 +1,5 @@
 import base64
-from datetime import datetime, timezone as dt_timezone
+from datetime import datetime, timedelta, timezone as dt_timezone
 from email.message import EmailMessage
 from email.utils import parseaddr, make_msgid
 from html.parser import HTMLParser
@@ -10,7 +10,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from .gmail import Gmail, encrypt
-from .models import GmailMailbox, Ticket, TicketMessage
+from .models import GmailMailbox, GmailImportIssue, Ticket, TicketMessage
 from .access import lock_member
 
 
@@ -109,7 +109,11 @@ def sync_mailbox(mailbox_id):
     with transaction.atomic():
         mailbox = GmailMailbox.objects.select_for_update().get(pk=mailbox_id, is_active=True)
         gmail = Gmail(mailbox)
+        now = timezone.now()
+        reconcile = mailbox.last_reconciled_at is None or now - mailbox.last_reconciled_at >= timedelta(minutes=15)
+        full_rescan = mailbox.last_reconciled_at is None
         ids, token, cursor = set(), None, mailbox.history_id
+        ids.update(mailbox.import_issues.filter(next_retry_at__lte=now).values_list("gmail_message_id", flat=True)[:100])
         try:
             while True:
                 result = gmail.call("history", params={"startHistoryId": mailbox.history_id,
@@ -124,14 +128,24 @@ def sync_mailbox(mailbox_id):
             if getattr(getattr(exc, "response", None), "status_code", None) != 404:
                 raise
             cursor = gmail.profile()["historyId"]
+            reconcile = True
+            full_rescan = True
+        if reconcile:
             token = None
+            # First/reconnected scans cover the connection lifetime; later scans
+            # overlap the last success to recover gaps independently of history.
+            scan_after = mailbox.connected_at if full_rescan else max(
+                mailbox.connected_at, min(now - timedelta(days=1), (mailbox.last_synced_at or mailbox.connected_at) - timedelta(hours=1)))
             while True:
-                result = gmail.call("messages", params={"q": f"after:{int(mailbox.connected_at.timestamp())}",
+                result = gmail.call("messages", params={"q": f"after:{int(scan_after.timestamp()) - 1}",
                     "pageToken": token, "maxResults": 100})
                 ids.update(item["id"] for item in result.get("messages", []))
                 token = result.get("nextPageToken")
                 if not token:
                     break
+        known = set(TicketMessage.objects.filter(ticket__mailbox=mailbox, gmail_message_id__in=ids).values_list("gmail_message_id", flat=True))
+        mailbox.import_issues.filter(gmail_message_id__in=known).delete()
+        ids.difference_update(known)
         messages = []
         for remote_id in ids:
             try:
@@ -140,14 +154,26 @@ def sync_mailbox(mailbox_id):
                 # A message can be permanently deleted between history and fetch.
                 if getattr(getattr(exc, "response", None), "status_code", None) not in (404, 410):
                     raise
+                mailbox.import_issues.filter(gmail_message_id=remote_id).delete()
         for raw in sorted(messages, key=lambda item: int(item["internalDate"])):
             try:
                 ingest(mailbox, raw)
-            except ValidationError:
-                continue
+            except (ValidationError, ValueError, TypeError, KeyError, OverflowError):
+                issue, created = GmailImportIssue.objects.get_or_create(mailbox=mailbox, gmail_message_id=raw["id"],
+                    defaults={"next_retry_at": now + timedelta(hours=1)})
+                if not created:
+                    issue.attempts += 1
+                    issue.next_retry_at = now + timedelta(hours=1)
+                    issue.save(update_fields=["attempts", "next_retry_at"])
+            else:
+                mailbox.import_issues.filter(gmail_message_id=raw["id"]).delete()
         mailbox.history_id = cursor
         mailbox.last_synced_at = timezone.now()
         mailbox.sync_error = ""
+        mailbox.consecutive_failures = 0
+        mailbox.next_retry_at = None
+        if reconcile:
+            mailbox.last_reconciled_at = timezone.now()
         mailbox.encrypted_credentials = encrypt(gmail.credentials)
         mailbox.save()
 

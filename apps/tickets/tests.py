@@ -24,7 +24,7 @@ class TicketTests(MemberManagementSetup, TestCase):
         self.agent = self.member("agent@example.com")
         self.mailbox = GmailMailbox.objects.create(organization=self.organization, email="support@example.com",
             connected_by=self.admin, encrypted_credentials="encrypted", history_id="10",
-            connected_at=timezone.now() - timedelta(hours=1))
+            connected_at=timezone.now() - timedelta(hours=1), last_reconciled_at=timezone.now())
         self.other = Organization.objects.create(name="Other", is_active=True)
 
     def raw(self, id="m1", sender="Customer <customer@example.com>", thread="thread1", **changes):

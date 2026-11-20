@@ -6,6 +6,7 @@ import Login from "./pages/Login";
 import Account from "./pages/Account";
 import Dashboard from "./pages/Dashboard";
 import TicketsPage from "./pages/Tickets";
+import MemberActivity from "./pages/MemberActivity";
 import { copy } from "./messages";
 import { PresenceProvider } from "./components/PresenceProvider";
 import "./styles.css";
@@ -36,6 +37,7 @@ const Page = {
   account: Account,
   dashboard: Dashboard,
   tickets: TicketsPage,
+  activity: MemberActivity,
 }[config.page];
 createRoot(document.getElementById("app")).render(
   <ErrorBoundary>

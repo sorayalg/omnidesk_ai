@@ -1,4 +1,5 @@
 import uuid
+from django.utils import timezone
 
 from django.conf import settings
 from django.db import models
@@ -14,10 +15,28 @@ class GmailMailbox(models.Model):
     connected_at = models.DateTimeField()
     last_synced_at = models.DateTimeField(null=True, blank=True)
     sync_error = models.CharField(max_length=40, blank=True)
+    last_attempt_at = models.DateTimeField(null=True, blank=True)
+    next_retry_at = models.DateTimeField(null=True, blank=True)
+    consecutive_failures = models.PositiveIntegerField(default=0)
+    last_reconciled_at = models.DateTimeField(null=True, blank=True)
+    connection_version = models.PositiveBigIntegerField(default=1, editable=False)
     connected_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
 
     class Meta:
         constraints = [models.UniqueConstraint(Lower("email"), name="tickets_mailbox_email_ci_unique")]
+
+
+class GmailImportIssue(models.Model):
+    """Durable reference to an unparsed message; no message body or credentials."""
+    mailbox = models.ForeignKey(GmailMailbox, on_delete=models.PROTECT, related_name="import_issues")
+    gmail_message_id = models.CharField(max_length=200)
+    error_code = models.CharField(max_length=40, default="invalid_message")
+    attempts = models.PositiveIntegerField(default=1)
+    created_at = models.DateTimeField(auto_now_add=True)
+    next_retry_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["mailbox", "gmail_message_id"], name="tickets_unique_import_issue")]
 
 
 class Ticket(models.Model):
@@ -48,6 +67,32 @@ class Ticket(models.Model):
             models.CheckConstraint(condition=models.Q(status__in=["pending", "first_replied", "resolved"]), name="tickets_valid_status"),
         ]
         indexes = [models.Index(fields=["organization", "status", "-last_message_at"], name="tickets_org_status_time")]
+
+
+class TicketAssignmentEvent(models.Model):
+    ticket = models.ForeignKey(Ticket, on_delete=models.PROTECT, related_name="assignment_events")
+    assigned_to = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+        null=True, blank=True, related_name="ticket_assignment_events")
+    assigned_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+        null=True, blank=True, related_name="ticket_assignment_actions")
+    assigned_at = models.DateTimeField(default=timezone.now, db_index=True)
+    version = models.PositiveBigIntegerField()
+    is_snapshot = models.BooleanField(default=False, editable=False)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["ticket", "version"], name="tickets_assignment_event_version")]
+        indexes = [models.Index(fields=["assigned_to", "assigned_at"], name="tickets_assignee_event_time")]
+
+
+class TicketResolution(models.Model):
+    """One recorded transition to resolved; reopening preserves historical credit."""
+    ticket = models.ForeignKey(Ticket, on_delete=models.PROTECT, related_name="resolutions")
+    resolved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+        related_name="ticket_resolutions")
+    resolved_at = models.DateTimeField(default=timezone.now, editable=False, db_index=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["resolved_by", "resolved_at"], name="tickets_resolver_time")]
 
 
 class TicketMessage(models.Model):

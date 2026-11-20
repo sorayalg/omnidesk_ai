@@ -23,9 +23,11 @@ def render_account_page(request, page):
         "account": _("My account | OmniDesk"),
         "dashboard": _("Admin dashboard | OmniDesk"),
         "tickets": _("Tickets | OmniDesk"),
+        "activity": _("Member activity | OmniDesk"),
     }
     config = {
         "page": page,
+        "activityMemberId": request.resolver_match.kwargs.get("member_id") if request.resolver_match else None,
         "presenceInterval": settings.PRESENCE_INTERVAL * 1000,
         "logoUrl": static("accounts/images/omnidesk-logo.png"),
         "urls": {
@@ -105,3 +107,17 @@ def tickets_page(request):
     if not HasActiveOrganization().has_permission(request, None):
         raise PermissionDenied
     return render_account_page(request, "tickets")
+
+
+@never_cache
+@require_GET
+def ticket_activity_page(request, member_id):
+    if not request.user.is_authenticated:
+        return redirect("login")
+    from .permissions import HasActiveOrganization
+    from apps.tickets.analytics import organization_members
+    from django.shortcuts import get_object_or_404
+    if not HasActiveOrganization().has_permission(request, None):
+        raise PermissionDenied
+    get_object_or_404(organization_members(request.user.organization_id), pk=member_id)
+    return render_account_page(request, "activity")

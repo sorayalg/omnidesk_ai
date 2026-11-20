@@ -31,6 +31,22 @@ class AssignmentSetup(MemberManagementSetup):
 
 
 class TicketAssignmentTests(AssignmentSetup, TestCase):
+    def test_all_statuses_and_pending_and_mine_filters_are_distinct(self):
+        replied = Ticket.objects.create(organization=self.organization, mailbox=self.mailbox,
+            gmail_thread_id="replied", subject="Replied", customer_email="customer@example.com",
+            status="first_replied", assigned_to=self.agent, last_message_at=timezone.now())
+        resolved = Ticket.objects.create(organization=self.organization, mailbox=self.mailbox,
+            gmail_thread_id="resolved", subject="Resolved", customer_email="customer@example.com",
+            status="resolved", assigned_to=self.second, last_message_at=timezone.now())
+        self.client.force_login(self.agent)
+        all_rows = self.client.get(reverse("tickets:list"), {"status": "all"}).data
+        self.assertEqual(all_rows["count"], 3)
+        self.assertEqual({row["id"] for row in all_rows["results"]}, {self.ticket.pk, replied.pk, resolved.pk})
+        awaiting = self.client.get(reverse("tickets:list"), {"status": "pending"}).data
+        self.assertEqual([row["id"] for row in awaiting["results"]], [self.ticket.pk])
+        mine = self.client.get(reverse("tickets:list"), {"status": "all", "ownership": "mine"}).data
+        self.assertEqual([row["id"] for row in mine["results"]], [replied.pk])
+
     def test_admin_and_manager_can_assign_and_unassign(self):
         for role in ("admin", "manager"):
             self.admin.role = role

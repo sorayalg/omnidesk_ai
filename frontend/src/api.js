@@ -47,6 +47,50 @@ export function createApi(urls, fetcher = (...args) => fetch(...args)) {
   }
 
   return {
+    companyAnalytics: async (page = 1, signal) =>
+      (
+        await request(`${urls.tickets}analytics/company/?page=${page}`, {
+          signal,
+        })
+      ).json(),
+    memberActivity: async (
+      id,
+      week,
+      kind = "assigned_week",
+      page = 1,
+      signal,
+    ) => {
+      const query = new URLSearchParams({ kind, page: String(page) });
+      if (typeof week === "object" && week) {
+        for (const [key, value] of Object.entries(week))
+          if (value !== "") query.set(key, value);
+      } else if (week) query.set("week", week);
+      return (
+        await request(
+          `${urls.tickets}analytics/members/${id}/activity/?${query}`,
+          { signal },
+        )
+      ).json();
+    },
+    ticketAnalytics: async (range, page = 1, signal, week = "") => {
+      const query = new URLSearchParams({ page: String(page) });
+      if (range.from) query.set("from", range.from);
+      if (range.to) query.set("to", range.to);
+      if (week) query.set("week", week);
+      return (
+        await request(`${urls.tickets}analytics/?${query}`, { signal })
+      ).json();
+    },
+    memberTicketAnalytics: async (id, kind, range, page = 1, signal) => {
+      const query = new URLSearchParams({ kind, page: String(page) });
+      if (range.from) query.set("from", range.from);
+      if (range.to) query.set("to", range.to);
+      return (
+        await request(`${urls.tickets}analytics/members/${id}/?${query}`, {
+          signal,
+        })
+      ).json();
+    },
     tickets: async (status, page = 1, signal, ownership = "all") =>
       (
         await request(

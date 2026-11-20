@@ -15,10 +15,16 @@ from apps.accounts.permissions import HasActiveOrganization, IsOrganizationAdmin
 from apps.accounts.views import SessionAccountView
 from apps.accounts.organization_access import lock_admin_organization
 from . import gmail
-from .models import GmailMailbox, Ticket, TicketMessage
+from .models import GmailMailbox, Ticket, TicketMessage, TicketResolution
 from .services import reply
 from .access import lock_member
 from .assignment import AssignmentConflict, assign_ticket, eligible_members
+from .analytics import analytics_data, organization_members, page_number, period
+from .activity import member_activity
+from .report_periods import report_events
+from .company_analytics import company_analytics
+from .sync_health import mailbox_health
+from django.db.models.functions import ExtractIsoWeekDay
 
 
 def member_data(member):
@@ -82,15 +88,16 @@ class TicketList(TicketView):
         counts = {key: 0 for key in Ticket.Status.values}
         counts.update({row["status"]: row["total"] for row in tickets.values("status").annotate(total=Count("pk"))})
         status = request.query_params.get("status", "pending")
-        if status not in Ticket.Status.values:
+        if status not in ["all", *Ticket.Status.values]:
             raise APIValidationError("Invalid status.")
         try:
             page = max(1, int(request.query_params.get("page", 1)))
         except ValueError:
             raise APIValidationError("Invalid page.")
-        rows = ticket_queryset().filter(pk__in=tickets.filter(status=status).values("pk")).order_by("-last_message_at", "-pk")
+        filtered = tickets if status == "all" else tickets.filter(status=status)
+        rows = ticket_queryset().filter(pk__in=filtered.values("pk")).order_by("-last_message_at", "-pk")
         offset = (page - 1) * 25
-        return Response({"counts": counts, "count": counts[status], "page": page,
+        return Response({"counts": counts, "count": sum(counts.values()) if status == "all" else counts[status], "page": page,
                          "results": [ticket_data(ticket) for ticket in rows[offset:offset + 25]]})
 
 
@@ -110,14 +117,75 @@ class TicketDetail(TicketView):
                          "older_before": rows[49].pk if len(rows) > 50 else None})
 
     def patch(self, request, pk):
-        if set(request.data) != {"status"} or request.data["status"] not in ("pending", "resolved"):
+        if not isinstance(request.data, dict) or set(request.data) != {"status"} or request.data["status"] not in ("pending", "resolved"):
             raise APIValidationError("Choose pending or resolved.")
         with transaction.atomic():
-            lock_member(request.user)
-            ticket = self.get_ticket(request, pk)
-            Ticket.objects.filter(pk=ticket.pk).update(status=request.data["status"],
-                resolved_at=timezone.now() if request.data["status"] == "resolved" else None)
+            actor = lock_member(request.user)
+            ticket = get_object_or_404(Ticket.objects.select_for_update(), pk=pk,
+                organization_id=actor.organization_id)
+            target = request.data["status"]
+            if ticket.status != target:
+                ticket.status = target
+                ticket.resolved_at = timezone.now() if target == "resolved" else None
+                ticket.save(update_fields=["status", "resolved_at"])
+                if target == "resolved":
+                    TicketResolution.objects.create(ticket=ticket, resolved_by=actor, resolved_at=ticket.resolved_at)
         return Response(status=204)
+
+
+class TicketAnalytics(TicketView):
+    def get(self, request):
+        return Response(analytics_data(request))
+
+
+class CompanyAnalytics(TicketView):
+    def get(self, request):
+        return Response(company_analytics(request))
+
+
+class MemberTicketAnalytics(TicketView):
+    def get(self, request, member_id):
+        member = get_object_or_404(organization_members(request.user.organization_id), pk=member_id)
+        _, _, after, before = period(request)
+        kind = request.query_params.get("kind", "assigned")
+        rows = ticket_queryset().filter(organization_id=request.user.organization_id)
+        if kind == "assigned":
+            rows = rows.filter(assigned_to=member).exclude(status="resolved")
+        elif kind == "resolved":
+            ids = TicketResolution.objects.filter(ticket__organization_id=request.user.organization_id,
+                resolved_by=member, resolved_at__gte=after, resolved_at__lt=before).values("ticket_id")
+            rows = rows.filter(pk__in=ids)
+        else:
+            raise APIValidationError("Invalid ticket category.")
+        page = page_number(request)
+        return Response({"member": member_data(member), "kind": kind, "page": page, "count": rows.count(),
+            "results": [ticket_data(ticket) for ticket in rows.order_by("-last_message_at", "-pk")[(page - 1) * 25:page * 25]]})
+
+
+class MemberActivity(TicketView):
+    def get(self, request, member_id):
+        member = get_object_or_404(organization_members(request.user.organization_id), pk=member_id)
+        data = member_activity(request, member)
+        _, _, _, zone, assignments, resolutions = report_events(request)
+        kind = request.query_params.get('kind', 'assigned_week')
+        rows = ticket_queryset().filter(organization_id=request.user.organization_id)
+        if kind in ('assigned_week', 'weekend_assignments'):
+            events = assignments.filter(assigned_to=member)
+            if kind == 'weekend_assignments':
+                events = events.annotate(day=ExtractIsoWeekDay('assigned_at', tzinfo=zone)).filter(day__in=[6, 7])
+            rows = rows.filter(pk__in=events.values('ticket_id'))
+        elif kind == 'resolved_week':
+            rows = rows.filter(pk__in=resolutions.filter(resolved_by=member).values('ticket_id'))
+        elif kind == 'pending':
+            rows = rows.filter(assigned_to=member, status='pending')
+        elif kind == 'assigned_open':
+            rows = rows.filter(assigned_to=member).exclude(status='resolved')
+        else:
+            raise APIValidationError('Invalid activity category.')
+        page = page_number(request)
+        data['tickets'] = {'kind': kind, 'page': page, 'count': rows.count(), 'results': [ticket_data(ticket)
+            for ticket in rows.order_by('-last_message_at', '-pk')[(page - 1) * 25:page * 25]]}
+        return Response(data)
 
 
 class TicketReply(TicketView):
@@ -160,10 +228,12 @@ class TicketAssignees(TicketView):
 
 class MailboxList(TicketView):
     def get(self, request):
-        rows = GmailMailbox.objects.filter(organization_id=request.user.organization_id)
+        rows = GmailMailbox.objects.filter(organization_id=request.user.organization_id).annotate(import_issue_count=Count("import_issues"))
         return Response({"configured": gmail.configured(), "results": [
             {"id": m.pk, "email": m.email, "is_active": m.is_active,
-             "last_synced_at": m.last_synced_at, "sync_error": m.sync_error} for m in rows]})
+             "last_synced_at": m.last_synced_at, "sync_error": m.sync_error,
+             "health": mailbox_health(m), "last_attempt_at": m.last_attempt_at,
+             "next_retry_at": m.next_retry_at, "import_issue_count": m.import_issue_count} for m in rows]})
 
 
 class GmailConnect(SessionAccountView):
@@ -212,6 +282,10 @@ class GmailCallback(SessionAccountView):
                     mailbox.encrypted_credentials = encrypted
                     mailbox.is_active = True
                     mailbox.sync_error = ""
+                    mailbox.connection_version += 1
+                    mailbox.consecutive_failures = 0
+                    mailbox.next_retry_at = None
+                    mailbox.last_reconciled_at = None
                     mailbox.save()
                 else:
                     GmailMailbox.objects.create(organization_id=request.user.organization_id, email=email,
@@ -232,5 +306,6 @@ class MailboxDisconnect(SessionAccountView):
             mailbox = get_object_or_404(GmailMailbox, pk=pk, organization_id=request.user.organization_id)
             mailbox.is_active = False
             mailbox.encrypted_credentials = ""
-            mailbox.save(update_fields=["is_active", "encrypted_credentials"])
+            mailbox.connection_version += 1
+            mailbox.save(update_fields=["is_active", "encrypted_credentials", "connection_version"])
         return Response(status=204)

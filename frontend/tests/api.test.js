@@ -36,6 +36,69 @@ test("ticket assignment sends version and CSRF while filters stay in the shared 
   );
 });
 
+test("ticket analytics forwards the date range and cancellation to scoped read endpoints", async () => {
+  const calls = [];
+  const controller = new AbortController();
+  const api = createApi(urls, async (url, options) => {
+    calls.push({ url, ...options });
+    return Response.json({ results: [] });
+  });
+  const range = { from: "2026-11-01", to: "2026-11-20" };
+  await api.ticketAnalytics(range, 2, controller.signal);
+  await api.memberTicketAnalytics(7, "resolved", range, 1, controller.signal);
+  assert.equal(
+    calls[0].url,
+    "/api/tickets/analytics/?page=2&from=2026-11-01&to=2026-11-20",
+  );
+  assert.equal(
+    calls[1].url,
+    "/api/tickets/analytics/members/7/?kind=resolved&page=1&from=2026-11-01&to=2026-11-20",
+  );
+  for (const call of calls) {
+    assert.equal(call.signal, controller.signal);
+    assert.equal(call.credentials, "same-origin");
+    assert.equal(call.cache, "no-store");
+  }
+});
+
+test("member activity uses a scoped read endpoint and the chosen week", async () => {
+  const calls = [];
+  const controller = new AbortController();
+  const api = createApi(urls, async (url, options) => {
+    calls.push({ url, ...options });
+    return Response.json({ results: [] });
+  });
+  await api.memberActivity(
+    7,
+    "2026-11-16",
+    "weekend_assignments",
+    2,
+    controller.signal,
+  );
+  assert.equal(
+    calls[0].url,
+    "/api/tickets/analytics/members/7/activity/?kind=weekend_assignments&page=2&week=2026-11-16",
+  );
+  assert.equal(calls[0].signal, controller.signal);
+  assert.equal(calls[0].credentials, "same-origin");
+  assert.equal(calls[0].cache, "no-store");
+});
+
+test("company totals have no date filter and member calendar periods stay scoped", async () => {
+  const calls = [];
+  const api = createApi(urls, async (url, options) => {
+    calls.push({ url, ...options });
+    return Response.json({});
+  });
+  await api.companyAnalytics(2);
+  await api.memberActivity(7, { preset: "month", year: "2025", month: "10" });
+  assert.equal(calls[0].url, "/api/tickets/analytics/company/?page=2");
+  assert.equal(
+    calls[1].url,
+    "/api/tickets/analytics/members/7/activity/?kind=assigned_week&page=1&preset=month&year=2025&month=10",
+  );
+});
+
 test("login and logout obtain fresh CSRF tokens and keep passwords out of URLs", async () => {
   const calls = [];
   let token = 0;

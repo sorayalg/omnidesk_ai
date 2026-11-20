@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Icon } from "./ui";
 import { ticketCopy as t } from "../ticketMessages";
+import TicketAnalytics from "./TicketAnalytics";
+import TicketTabs from "./TicketTabs";
 
 const statusStyle = {
   pending: "bg-amber-50 text-amber-800 ring-amber-200",
@@ -50,7 +52,12 @@ function ReplyIdentity({ reply }) {
 }
 
 export default function Tickets({ api, admin = false, account }) {
-  const [status, setStatus] = useState("pending");
+  const [view, setView] = useState(() =>
+    new URLSearchParams(location.search).get("view") === "analytics"
+      ? "analytics"
+      : "inbox",
+  );
+  const [status, setStatus] = useState("all");
   const [ownership, setOwnership] = useState("all");
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState(null);
@@ -76,6 +83,7 @@ export default function Tickets({ api, admin = false, account }) {
     }
   }, []);
   useEffect(() => {
+    if (view !== "inbox") return;
     const controller = new AbortController();
     let timer;
     async function load() {
@@ -110,7 +118,7 @@ export default function Tickets({ api, admin = false, account }) {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [api, status, ownership, page, refresh]);
+  }, [api, status, ownership, page, refresh, view]);
   function filter(nextStatus, nextOwnership) {
     if (nextStatus === status && nextOwnership === ownership && page === 1)
       return;
@@ -151,230 +159,330 @@ export default function Tickets({ api, admin = false, account }) {
     }
   }
   const loaded = data && data.page === page;
+  const inboxTab =
+    ownership === "mine" ? "mine" : status === "pending" ? "awaiting" : "all";
+  const inboxLabel =
+    inboxTab === "mine"
+      ? t.mine
+      : inboxTab === "awaiting"
+        ? t.awaitingReply
+        : t.all;
+  const tabs = (
+    <TicketTabs
+      label={t.ticketViews}
+      prefix="ticket-view"
+      value={view}
+      items={[
+        { value: "inbox", label: t.inbox },
+        { value: "analytics", label: t.ticketAnalytics },
+      ]}
+      onChange={(next) => {
+        setView(next);
+        const url = new URL(location.href);
+        if (next === "analytics") url.searchParams.set("view", "analytics");
+        else url.searchParams.delete("view");
+        history.replaceState(null, "", url);
+      }}
+    />
+  );
+  if (view === "analytics")
+    return (
+      <div className="space-y-5">
+        {tabs}
+        <section
+          id="ticket-view-panel"
+          role="tabpanel"
+          aria-labelledby="ticket-view-analytics"
+        >
+          <TicketAnalytics api={api} activityBase="/tickets/analytics/" />
+        </section>
+      </div>
+    );
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-slate-500">{t.shared}</p>
-        <div className="flex gap-2">
-          <button
-            className="btn-secondary"
-            onClick={() => setRefresh((value) => value + 1)}
-          >
-            <Icon name="refresh" className="size-4" />
-            {t.refresh}
-          </button>
-          {admin && (
+      {tabs}
+      <section
+        id="ticket-view-panel"
+        role="tabpanel"
+        aria-labelledby="ticket-view-inbox"
+        className="space-y-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-slate-500">{t.shared}</p>
+          <div className="flex gap-2">
             <button
-              className="btn-primary"
-              disabled={busy || !mailboxes?.configured}
-              onClick={connect}
+              className="btn-secondary"
+              onClick={() => setRefresh((value) => value + 1)}
             >
-              <Icon name="plus" className="size-4" />
-              {t.connect}
+              <Icon name="refresh" className="size-4" />
+              {t.refresh}
             </button>
-          )}
-        </div>
-      </div>
-      <Alert success>{notice}</Alert>
-      <Alert>{error}</Alert>
-      {mailboxes && !mailboxes.configured && <Alert notice>{t.setup}</Alert>}
-      {!!mailboxes?.results.length && (
-        <details className="panel overflow-hidden">
-          <summary className="cursor-pointer px-5 py-3 text-sm font-medium text-slate-600">
-            {t.connectedMailboxes}
-            <span className="ms-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs">
-              {mailboxes.results.filter((mailbox) => mailbox.is_active).length}
-            </span>
-          </summary>
-          <div className="divide-y divide-slate-100 border-t border-slate-100">
-            {mailboxes.results.map((mailbox) => (
-              <div
-                key={mailbox.id}
-                className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm"
+            {admin && (
+              <button
+                className="btn-primary"
+                disabled={busy || !mailboxes?.configured}
+                onClick={connect}
               >
-                <div className="min-w-0">
+                <Icon name="plus" className="size-4" />
+                {t.connect}
+              </button>
+            )}
+          </div>
+        </div>
+        <Alert success>{notice}</Alert>
+        <Alert>{error}</Alert>
+        {mailboxes?.results.some(
+          (mailbox) =>
+            [
+              "retrying",
+              "stale",
+              "reconnect_required",
+              "disconnected",
+            ].includes(mailbox.health) || mailbox.import_issue_count > 0,
+        ) && (
+          <section aria-label={t.intakeHealth} className="space-y-3">
+            {mailboxes.results
+              .filter(
+                (mailbox) =>
+                  [
+                    "retrying",
+                    "stale",
+                    "reconnect_required",
+                    "disconnected",
+                  ].includes(mailbox.health) || mailbox.import_issue_count > 0,
+              )
+              .map((mailbox) => (
+                <div
+                  key={mailbox.id}
+                  role="status"
+                  className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"
+                >
                   <strong className="block wrap-anywhere">
                     {mailbox.email}
                   </strong>
-                  <span
-                    className={`text-xs ${mailbox.sync_error ? "text-amber-700" : "text-slate-500"}`}
-                  >
-                    {!mailbox.is_active
-                      ? t.disconnected
-                      : mailbox.sync_error
-                        ? t.syncError
-                        : mailbox.last_synced_at
-                          ? `${t.synced}: ${timeText(mailbox.last_synced_at)}`
-                          : t.waiting}
-                  </span>
+                  <p>
+                    {mailbox.health === "reconnect_required"
+                      ? t.reconnectRequired
+                      : mailbox.health === "disconnected"
+                        ? t.disconnectedIntake
+                        : mailbox.health === "stale"
+                          ? t.syncStale
+                          : mailbox.health === "retrying"
+                            ? t.syncDelayed
+                            : ""}
+                  </p>
+                  {mailbox.import_issue_count > 0 && (
+                    <p>
+                      {t.importAttention} ({mailbox.import_issue_count})
+                    </p>
+                  )}
+                  {mailbox.next_retry_at && (
+                    <p className="text-xs">
+                      {t.nextRetry}: {timeText(mailbox.next_retry_at)}
+                    </p>
+                  )}
                 </div>
-                {admin && mailbox.is_active && (
-                  <button
-                    className="btn-secondary"
-                    disabled={busy}
-                    onClick={() => disconnect(mailbox.id)}
-                  >
-                    {t.disconnect}
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        </details>
-      )}
-      <div className="grid grid-cols-3 gap-2 sm:gap-4" aria-label={t.tickets}>
-        {["pending", "first_replied", "resolved"].map((key, index) => (
-          <button
-            key={key}
-            aria-pressed={status === key}
-            onClick={() => filter(key, ownership)}
-            className={`min-w-0 rounded-xl border p-3 text-start transition sm:p-5 ${status === key ? "border-sky-300 bg-white shadow-sm ring-1 ring-sky-100" : "border-slate-200 bg-white/60 hover:bg-white"}`}
-          >
-            <span className="text-xs font-medium text-slate-600 sm:text-sm">
-              {t[key]}
-            </span>
-            <strong
-              className={`mt-2 block text-2xl font-semibold tracking-tight sm:text-3xl ${status === key ? "text-sky-700" : "text-slate-800"}`}
-            >
-              {data?.counts[key] ?? "-"}
-            </strong>
-            <span className="mt-2 hidden text-xs text-slate-400 sm:block">
-              {[t.pendingHelp, t.firstRepliedHelp, t.resolvedHelp][index]}
-            </span>
-          </button>
-        ))}
-      </div>
-      <div
-        className="flex gap-1 overflow-x-auto border-b border-slate-200"
-        aria-label={t.assignee}
-      >
-        {["all", "mine", "unassigned"].map((key) => (
-          <button
-            key={key}
-            aria-pressed={ownership === key}
-            onClick={() => filter(status, key)}
-            className={`shrink-0 border-b-2 px-4 py-3 text-sm font-medium ${ownership === key ? "border-sky-600 text-sky-700" : "border-transparent text-slate-500 hover:text-slate-800"}`}
-          >
-            {t[key]}
-          </button>
-        ))}
-      </div>
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(17rem,0.9fr)_minmax(0,1.7fr)]">
-        <section
-          className="panel min-w-0 overflow-hidden"
-          aria-label={t[status]}
-        >
-          <header className="flex items-center justify-between border-b border-slate-100 px-4 py-4">
-            <h2 className="text-sm font-semibold">{t.conversations}</h2>
-            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-500">
-              {data?.count ?? "-"}
-            </span>
-          </header>
-          {!loaded ? (
-            <p className="p-5 text-sm text-slate-500" role="status">
-              {error || t.loading}
-            </p>
-          ) : !data.results.length ? (
-            <div className="space-y-3 px-5 py-12 text-center">
-              <Icon name="mail" className="mx-auto size-8 text-slate-300" />
-              <p className="text-sm text-slate-500">{t.empty}</p>
-            </div>
-          ) : (
-            <ul className="divide-y divide-slate-100">
-              {data.results.map((ticket) => (
-                <li key={ticket.id}>
-                  <button
-                    onClick={() => setSelected(ticket.id)}
-                    aria-pressed={selected === ticket.id}
-                    className={`w-full border-s-[3px] p-4 text-start transition ${selected === ticket.id ? "border-sky-500 bg-sky-50/70" : "border-transparent hover:bg-slate-50"}`}
-                  >
-                    <div className="mb-3 flex items-center gap-2">
-                      <Avatar
-                        name={ticket.customer_name || ticket.customer_email}
-                        small
-                      />
-                      <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-600">
-                        {ticket.customer_name || ticket.customer_email}
-                      </span>
-                      <span className="text-[10px] text-slate-400">
-                        #{ticket.id}
-                      </span>
-                    </div>
-                    <strong className="block truncate text-sm font-semibold">
-                      {ticket.subject}
-                    </strong>
-                    <p className="mt-1 line-clamp-2 text-xs leading-5 text-slate-500">
-                      {ticket.preview}
-                    </p>
-                    <div className="mt-3 flex min-w-0 items-center justify-between gap-2">
-                      <span
-                        className={`truncate rounded-full px-2 py-1 text-[11px] ${ticket.assigned_to ? "bg-sky-100/70 text-sky-800" : "bg-slate-100 text-slate-500"}`}
-                      >
-                        {ticket.assigned_to?.name || t.unassigned}
-                      </span>
-                      <time className="shrink-0 text-[10px] text-slate-400">
-                        {timeText(ticket.last_message_at)}
-                      </time>
-                    </div>
-                    <p className="mt-2 truncate text-[10px] text-slate-400">
-                      {t.lastReply}: <ReplyIdentity reply={ticket.last_reply} />
-                    </p>
-                  </button>
-                </li>
               ))}
-            </ul>
-          )}
-          <footer className="flex items-center justify-between gap-2 border-t border-slate-100 p-3">
-            <button
-              className="btn-secondary"
-              disabled={page === 1}
-              onClick={() => {
-                setPage(page - 1);
-                setData(null);
-              }}
-            >
-              {t.previous}
-            </button>
-            <span className="text-xs text-slate-400">{page}</span>
-            <button
-              className="btn-secondary"
-              disabled={!data || page * 25 >= data.count}
-              onClick={() => {
-                setPage(page + 1);
-                setData(null);
-              }}
-            >
-              {t.next}
-            </button>
-          </footer>
-        </section>
-        {selected ? (
-          <Conversation
-            key={selected}
-            id={selected}
-            api={api}
-            account={account}
-            members={members}
-            refreshKey={refresh}
-            onChange={() => setRefresh((value) => value + 1)}
-          />
-        ) : (
-          <section className="panel grid min-h-96 place-content-center gap-4 px-8 py-16 text-center">
-            <span className="mx-auto grid size-16 place-items-center rounded-2xl bg-sky-50 text-sky-500">
-              <Icon name="mail" className="size-8" />
-            </span>
-            <h2 className="text-lg font-semibold text-slate-700">{t.choose}</h2>
-            <p className="mx-auto max-w-xs text-sm leading-6 text-slate-400">
-              {t.chooseHelp}
-            </p>
           </section>
         )}
-      </div>
+        {mailboxes && !mailboxes.configured && <Alert notice>{t.setup}</Alert>}
+        {!!mailboxes?.results.length && (
+          <details className="panel overflow-hidden">
+            <summary className="cursor-pointer px-5 py-3 text-sm font-medium text-slate-600">
+              {t.connectedMailboxes}
+              <span className="ms-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs">
+                {
+                  mailboxes.results.filter((mailbox) => mailbox.is_active)
+                    .length
+                }
+              </span>
+            </summary>
+            <div className="divide-y divide-slate-100 border-t border-slate-100">
+              {mailboxes.results.map((mailbox) => (
+                <div
+                  key={mailbox.id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm"
+                >
+                  <div className="min-w-0">
+                    <strong className="block wrap-anywhere">
+                      {mailbox.email}
+                    </strong>
+                    <span
+                      className={`text-xs ${mailbox.sync_error ? "text-amber-700" : "text-slate-500"}`}
+                    >
+                      {!mailbox.is_active
+                        ? t.disconnected
+                        : mailbox.sync_error
+                          ? t.syncError
+                          : mailbox.last_synced_at
+                            ? `${t.synced}: ${timeText(mailbox.last_synced_at)}`
+                            : t.waiting}
+                    </span>
+                  </div>
+                  {admin && mailbox.is_active && (
+                    <button
+                      className="btn-secondary"
+                      disabled={busy}
+                      onClick={() => disconnect(mailbox.id)}
+                    >
+                      {t.disconnect}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
+        <TicketTabs
+          prefix="inbox-filter"
+          label={t.inboxFilters}
+          value={inboxTab}
+          items={[
+            { value: "all", label: t.all },
+            { value: "awaiting", label: t.awaitingReply },
+            { value: "mine", label: t.mine },
+          ]}
+          onChange={(next) =>
+            filter(
+              next === "awaiting" ? "pending" : "all",
+              next === "mine" ? "mine" : "all",
+            )
+          }
+        />
+        <section
+          id="inbox-filter-panel"
+          role="tabpanel"
+          aria-labelledby={`inbox-filter-${inboxTab}`}
+        >
+          <div className="grid items-start gap-5 xl:grid-cols-[minmax(17rem,0.9fr)_minmax(0,1.7fr)]">
+            <section
+              className="panel min-w-0 overflow-hidden"
+              aria-label={inboxLabel}
+            >
+              <header className="flex items-center justify-between border-b border-slate-100 px-4 py-4">
+                <h2 className="text-sm font-semibold">{t.conversations}</h2>
+                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-500">
+                  {data?.count ?? "-"}
+                </span>
+              </header>
+              {!loaded ? (
+                <p className="p-5 text-sm text-slate-500" role="status">
+                  {error || t.loading}
+                </p>
+              ) : !data.results.length ? (
+                <div className="space-y-3 px-5 py-12 text-center">
+                  <Icon name="mail" className="mx-auto size-8 text-slate-300" />
+                  <p className="text-sm text-slate-500">{t.empty}</p>
+                </div>
+              ) : (
+                <ul className="divide-y divide-slate-100">
+                  {data.results.map((ticket) => (
+                    <li key={ticket.id}>
+                      <button
+                        onClick={() => setSelected(ticket.id)}
+                        aria-pressed={selected === ticket.id}
+                        className={`w-full border-s-[3px] p-4 text-start transition ${selected === ticket.id ? "border-sky-500 bg-sky-50/70" : "border-transparent hover:bg-slate-50"}`}
+                      >
+                        <div className="mb-3 flex items-center gap-2">
+                          <Avatar
+                            name={ticket.customer_name || ticket.customer_email}
+                            small
+                          />
+                          <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-600">
+                            {ticket.customer_name || ticket.customer_email}
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            #{ticket.id}
+                          </span>
+                          <Status value={ticket.status} />
+                        </div>
+                        <strong className="block truncate text-sm font-semibold">
+                          {ticket.subject}
+                        </strong>
+                        <p className="mt-1 line-clamp-2 text-xs leading-5 text-slate-500">
+                          {ticket.preview}
+                        </p>
+                        <div className="mt-3 flex min-w-0 items-center justify-between gap-2">
+                          <span
+                            className={`truncate rounded-full px-2 py-1 text-[11px] ${ticket.assigned_to ? "bg-sky-100/70 text-sky-800" : "bg-slate-100 text-slate-500"}`}
+                          >
+                            {ticket.assigned_to?.name || t.unassigned}
+                          </span>
+                          <time className="shrink-0 text-[10px] text-slate-400">
+                            {timeText(ticket.last_message_at)}
+                          </time>
+                        </div>
+                        <p className="mt-2 truncate text-[10px] text-slate-400">
+                          {t.lastReply}:{" "}
+                          <ReplyIdentity reply={ticket.last_reply} />
+                        </p>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <footer className="flex items-center justify-between gap-2 border-t border-slate-100 p-3">
+                <button
+                  className="btn-secondary"
+                  disabled={page === 1}
+                  onClick={() => {
+                    setPage(page - 1);
+                    setData(null);
+                  }}
+                >
+                  {t.previous}
+                </button>
+                <span className="text-xs text-slate-400">{page}</span>
+                <button
+                  className="btn-secondary"
+                  disabled={!data || page * 25 >= data.count}
+                  onClick={() => {
+                    setPage(page + 1);
+                    setData(null);
+                  }}
+                >
+                  {t.next}
+                </button>
+              </footer>
+            </section>
+            {selected ? (
+              <Conversation
+                key={selected}
+                id={selected}
+                api={api}
+                account={account}
+                members={members}
+                refreshKey={refresh}
+                onChange={() => setRefresh((value) => value + 1)}
+              />
+            ) : (
+              <section className="panel grid min-h-96 place-content-center gap-4 px-8 py-16 text-center">
+                <span className="mx-auto grid size-16 place-items-center rounded-2xl bg-sky-50 text-sky-500">
+                  <Icon name="mail" className="size-8" />
+                </span>
+                <h2 className="text-lg font-semibold text-slate-700">
+                  {t.choose}
+                </h2>
+                <p className="mx-auto max-w-xs text-sm leading-6 text-slate-400">
+                  {t.chooseHelp}
+                </p>
+              </section>
+            )}
+          </div>
+        </section>
+      </section>
     </div>
   );
 }
 
-function Conversation({ id, api, account, members, refreshKey, onChange }) {
+export function Conversation({
+  id,
+  api,
+  account,
+  members,
+  refreshKey,
+  onChange,
+}) {
   const [ticket, setTicket] = useState(null);
   const [body, setBody] = useState("");
   const [error, setError] = useState("");

@@ -1,7 +1,8 @@
 export class ApiError extends Error {
-  constructor(status) {
+  constructor(status, code = "") {
     super(`Request failed (${status})`);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -13,23 +14,36 @@ export function createApi(urls, fetcher = (...args) => fetch(...args)) {
       cache: "no-store",
       ...options,
     });
-    if (!response.ok) throw new ApiError(response.status);
+    if (!response.ok) {
+      let code = "";
+      try {
+        const payload = await response.json();
+        if (typeof payload.code === "string") code = payload.code;
+      } catch {
+        /* Never expose raw server responses or connection details. */
+      }
+      throw new ApiError(response.status, code);
+    }
     return response;
   }
 
-  async function post(url, data, signal) {
+  async function mutation(url, data, method = "POST", signal) {
     // Obtain a fresh token for every mutation, including after session rotation.
     const tokenResponse = await request(urls.csrf, { signal });
     const { csrf_token: token } = await tokenResponse.json();
     if (typeof token !== "string" || !token)
       throw new Error("Missing CSRF token");
-    await request(url, {
-      method: "POST",
+    return request(url, {
+      method,
       signal,
       headers: { "Content-Type": "application/json", "X-CSRFToken": token },
       body: JSON.stringify(data),
     });
+  }
+
+  async function post(url, data, signal) {
     // Invitation responses contain bearer tokens. Do not parse, display, or store them.
+    await mutation(url, data, "POST", signal);
   }
 
   return {
@@ -42,6 +56,14 @@ export function createApi(urls, fetcher = (...args) => fetch(...args)) {
     },
     listMembers: async (page, signal) =>
       (await request(`${urls.members}?page=${page}`, { signal })).json(),
+    updateMember: async (id, changes) =>
+      (
+        await mutation(
+          `${urls.members}${encodeURIComponent(id)}/`,
+          changes,
+          "PATCH",
+        )
+      ).json(),
     login: (email, password) =>
       post(urls.login, { email: email.trim(), password }),
     logout: () => post(urls.logout, {}),

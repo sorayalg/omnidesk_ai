@@ -65,6 +65,34 @@ export const copy = {
   overview: gettext("Overview"),
   team: gettext("Team"),
   members: gettext("Members"),
+  manageMember: gettext("Manage member"),
+  memberAccess: gettext("MEMBER ACCESS"),
+  closeMember: gettext("Close member settings"),
+  accountActive: gettext("Account is active"),
+  verificationRequired: gettext(
+    "Email verification is required before this account can be activated or promoted to administrator.",
+  ),
+  activeAdminRequired: gettext(
+    "Only an active, verified member can become an administrator.",
+  ),
+  lastAdminError: gettext(
+    "Keep at least one active, verified administrator. Promote another member before stepping down or deactivating this account.",
+  ),
+  memberMissing: gettext(
+    "This member is no longer available. Refresh the list.",
+  ),
+  memberChangeError: gettext(
+    "Unable to update this member. Refresh the list and try again.",
+  ),
+  memberChangeInterrupted: gettext(
+    "Connection interrupted. Refresh members before retrying to check whether the changes were applied.",
+  ),
+  memberUpdated: gettext("Member access updated."),
+  saveMember: gettext("Save changes"),
+  savingMember: gettext("Saving changes..."),
+  adminHandoverHelp: gettext(
+    "Your organization must keep at least one active administrator. You can promote another verified member before changing your own access.",
+  ),
   refreshMembers: gettext("Refresh members"),
   membersHelp: gettext(
     "Accounts that have joined your organization, including administrators.",
@@ -231,4 +259,14 @@ export const membersPageSummary = (page, count) =>
       count,
     ),
     { page, count },
+  );
+
+export const manageMemberLabel = (email) =>
+  interpolate(gettext("Manage access for %(email)s"), { email });
+export const confirmMemberChange = (email, role, active) =>
+  interpolate(
+    gettext(
+      "Update access for %(email)s? Role: %(role)s. Account: %(status)s.",
+    ),
+    { email, role, status: active ? copy.active : copy.inactive },
   );

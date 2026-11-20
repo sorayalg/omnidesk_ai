@@ -3,6 +3,7 @@ from django.contrib.auth.models import AbstractUser
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models.functions import Lower
+from django.utils.crypto import salted_hmac
 
 from .managers import CustomUserManager
 
@@ -24,6 +25,7 @@ class CustomUser(AbstractUser):
     )
     is_active = models.BooleanField(default=False)
     email_verified_at = models.DateTimeField(null=True, blank=True, editable=False)
+    session_version = models.PositiveBigIntegerField(default=0, editable=False)
     organization = models.ForeignKey(
         "organizations.Organization",
         on_delete=models.PROTECT,
@@ -94,4 +96,15 @@ class CustomUser(AbstractUser):
 
     def __str__(self):
         return self.email
+
+    def _get_session_auth_hash(self, secret=None):
+        original = super()._get_session_auth_hash(secret=secret)
+        # Preserve existing sessions on migration, while making revocation durable
+        # across deactivation/reactivation and SECRET_KEY fallback rotation.
+        if self.session_version == 0:
+            return original
+        return salted_hmac(
+            "accounts.CustomUser.session_version", f"{original}:{self.session_version}",
+            secret=secret, algorithm="sha256",
+        ).hexdigest()
 

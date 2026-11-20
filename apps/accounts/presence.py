@@ -55,8 +55,9 @@ def client():
     return _redis_client(settings.PRESENCE_REDIS_URL)
 
 
-def presence_key(organization_id, user_id):
-    return f"{settings.PRESENCE_KEY_PREFIX}:{organization_id}:{user_id}"
+def presence_key(organization_id, user_id, version=0):
+    key = f"{settings.PRESENCE_KEY_PREFIX}:{organization_id}:{user_id}"
+    return f"{key}:v{version}" if version else key
 
 
 def session_fingerprint(session_key):
@@ -68,7 +69,7 @@ def heartbeat(user, session_key, device="unknown"):
         return False
     try:
         client().eval(
-            HEARTBEAT_SCRIPT, 1, presence_key(user.organization_id, user.pk),
+            HEARTBEAT_SCRIPT, 1, presence_key(user.organization_id, user.pk, user.session_version),
             session_fingerprint(session_key), settings.PRESENCE_TIMEOUT,
             device if device in DEVICE_TYPES else "unknown",
         )
@@ -85,12 +86,19 @@ def end_session(user, session_key):
         # Other devices have independent entries and remain online.
         fingerprint = session_fingerprint(session_key)
         client().zrem(
-            presence_key(user.organization_id, user.pk), fingerprint,
+            presence_key(user.organization_id, user.pk, user.session_version), fingerprint,
             *(f"{fingerprint}:{kind}" for kind in DEVICE_TYPES),
         )
     except RedisError:
         # Redis outages must never prevent logging out. A stale entry expires.
         logger.warning("Presence store unavailable during logout.")
+
+
+def clear_member_presence(organization_id, user_id, version):
+    try:
+        client().delete(presence_key(organization_id, user_id, version))
+    except RedisError:
+        logger.warning("Presence store unavailable during member revocation.")
 
 
 def member_presence(organization_id, members):
@@ -101,7 +109,7 @@ def member_presence(organization_id, members):
     try:
         pipeline = client().pipeline(transaction=False)
         for user in eligible:
-            pipeline.eval(ONLINE_SCRIPT, 1, presence_key(organization_id, user.pk))
+            pipeline.eval(ONLINE_SCRIPT, 1, presence_key(organization_id, user.pk, user.session_version))
         for user, devices in zip(eligible, pipeline.execute()):
             result[user.pk] = {"presence": "online" if devices else "offline", "devices": devices}
     except RedisError:

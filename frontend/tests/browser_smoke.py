@@ -218,6 +218,89 @@ class FrontendBrowserTests(StaticLiveServerTestCase):
             expect(page.get_by_role("button", name="Invite a teammate", exact=True)).to_be_disabled()
             browser.close()
 
+    def test_manage_member_confirmation_deactivation_and_reactivation(self):
+        CustomUser.objects.create_user(
+            "casey@example.com", "Strong-pass-927!", first_name="Casey", last_name="Reed",
+            organization=self.organization, role="agent", is_active=True,
+            email_verified_at=timezone.now(),
+        )
+        with sync_playwright() as playwright:
+            browser = self.launch(playwright)
+            member_page = browser.new_page()
+            self.login(member_page, "casey@example.com")
+            member_page.wait_for_url(self.live_server_url + "/")
+            page = browser.new_page()
+            self.login(page)
+            page.wait_for_url("**/dashboard/")
+            page.get_by_role("navigation").get_by_role("link", name="Team", exact=True).click()
+            table = page.get_by_role("table", name="Members", exact=True)
+            row = table.get_by_role("row").filter(has_text="casey@example.com")
+            row.get_by_role("button", name="Manage access for casey@example.com", exact=True).click()
+            dialog = page.get_by_role("dialog", name="Manage member", exact=True)
+            dialog.get_by_label("Role", exact=True).select_option("manager")
+            page.once("dialog", lambda prompt: prompt.dismiss())
+            dialog.get_by_role("button", name="Save changes", exact=True).click()
+            expect(dialog).to_be_visible()
+            expect(row.get_by_role("cell", name="Agent", exact=True)).to_be_visible()
+            page.on("dialog", lambda prompt: prompt.accept())
+            dialog.get_by_role("button", name="Save changes", exact=True).click()
+            expect(dialog).not_to_be_visible()
+            expect(row.get_by_role("cell", name="Manager", exact=True)).to_be_visible()
+            row.get_by_role("button", name="Manage access for casey@example.com", exact=True).click()
+            dialog.get_by_label("Account is active", exact=True).uncheck()
+            dialog.get_by_role("button", name="Save changes", exact=True).click()
+            expect(dialog).not_to_be_visible()
+            expect(row.get_by_role("cell", name="Inactive", exact=True)).to_be_visible()
+            expect(row.get_by_role("cell", name="Offline", exact=True)).to_be_visible()
+            row.get_by_role("button", name="Manage access for casey@example.com", exact=True).click()
+            dialog.get_by_label("Account is active", exact=True).check()
+            dialog.get_by_role("button", name="Save changes", exact=True).click()
+            expect(dialog).not_to_be_visible()
+            expect(row.get_by_role("cell", name="Active", exact=True)).to_be_visible()
+            member_page.goto(self.live_server_url + "/")
+            member_page.wait_for_url("**/login/")
+            self.login(member_page, "casey@example.com")
+            member_page.wait_for_url(self.live_server_url + "/")
+            expect(member_page.get_by_text("casey@example.com", exact=True)).to_be_visible()
+            browser.close()
+
+    def test_admin_handover_and_last_admin_guard_in_browser(self):
+        CustomUser.objects.create_user(
+            "successor@example.com", "Strong-pass-927!", first_name="Jordan", last_name="Reed",
+            organization=self.organization, role="agent", is_active=True,
+            email_verified_at=timezone.now(),
+        )
+        with sync_playwright() as playwright:
+            browser = self.launch(playwright)
+            page = browser.new_page()
+            self.login(page)
+            page.wait_for_url("**/dashboard/")
+            page.get_by_role("navigation").get_by_role("link", name="Team", exact=True).click()
+            page.on("dialog", lambda prompt: prompt.accept())
+            page.get_by_role("button", name="Manage access for admin@example.com", exact=True).click()
+            dialog = page.get_by_role("dialog", name="Manage member", exact=True)
+            dialog.get_by_label("Role", exact=True).select_option("manager")
+            dialog.get_by_role("button", name="Save changes", exact=True).click()
+            expect(dialog.get_by_text("Keep at least one active, verified administrator. Promote another member before stepping down or deactivating this account.")).to_be_visible()
+            dialog.get_by_role("button", name="Close member settings", exact=True).click()
+            page.get_by_role("button", name="Manage access for successor@example.com", exact=True).click()
+            dialog.get_by_label("Role", exact=True).select_option("admin")
+            dialog.get_by_role("button", name="Save changes", exact=True).click()
+            expect(dialog).not_to_be_visible()
+            successor = browser.new_page()
+            self.login(successor, "successor@example.com")
+            successor.wait_for_url("**/dashboard/")
+            expect(successor.get_by_role("heading", name="Welcome back, Jordan", exact=True)).to_be_visible()
+            page.get_by_role("button", name="Manage access for admin@example.com", exact=True).click()
+            dialog.get_by_label("Role", exact=True).select_option("manager")
+            dialog.get_by_role("button", name="Save changes", exact=True).click()
+            page.wait_for_url(self.live_server_url + "/")
+            expect(page.get_by_role("button", name="Invite a teammate", exact=True)).to_have_count(0)
+            successor.get_by_role("navigation").get_by_role("link", name="Team", exact=True).click()
+            row = successor.get_by_role("table", name="Members", exact=True).get_by_role("row").filter(has_text="admin@example.com")
+            expect(row.get_by_role("cell", name="Manager", exact=True)).to_be_visible()
+            browser.close()
+
     def test_presence_heartbeat_and_automatic_directory_refresh(self):
         member = CustomUser.objects.create_user(
             "online@example.com", first_name="Online", last_name="Teammate",

@@ -49,8 +49,10 @@ before Django page tests or `collectstatic` when working outside Docker.
 - `src/pages/`: Login, Account, Dashboard.
 - `src/components/`: shared UI, invitation table, accessible native dialog.
 - `src/hooks/`: account fetching and invitation state, with request cancellation.
-- `src/components/Members.jsx`: the read-only organization directory with its own
-  pagination, loading/error states, and last sign-in timestamps.
+- `src/components/Members.jsx`: the organization directory with its own
+  pagination, loading/error states, last sign-in timestamps, and access settings.
+- `src/components/MemberDialog.jsx`: role and activation changes with confirmation,
+  actionable validation, and safe navigation after changing one's own access.
 - `src/components/PresenceProvider.jsx` and `src/presence.js`: session-authenticated
   heartbeats with cleanup on logout and no overlapping requests. The Members
   table polls while visible and shows availability separately from account status.

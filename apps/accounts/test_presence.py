@@ -236,3 +236,19 @@ class PresenceRedisTests(PresenceSetup, TestCase):
         presence.heartbeat(self.admin, self.client.session.session_key, "desktop")
         self.assertEqual(self.redis.zcard(key), 1)
         self.assertEqual(self.client.get(reverse("accounts:members")).data["results"][0]["devices"], ["desktop"])
+
+    def test_reactivated_account_cannot_inherit_old_presence(self):
+        from .member_services import update_member
+        member = self.member("member@example.com")
+        presence.heartbeat(member, "old-session", "desktop")
+        old_key = presence.presence_key(self.organization.pk, member.pk)
+        update_member(actor=self.admin, member_id=member.pk, is_active=False)
+        member = update_member(actor=self.admin, member_id=member.pk, is_active=True)
+        # TestCase defers on_commit cleanup: the old Redis record still exists.
+        self.assertTrue(self.redis.exists(old_key))
+        row = next(row for row in self.client.get(reverse("accounts:members")).data["results"] if row["id"] == member.pk)
+        self.assertEqual(row["presence"], "offline")
+        self.assertEqual(row["devices"], [])
+        presence.heartbeat(member, "new-session", "mobile")
+        row = next(row for row in self.client.get(reverse("accounts:members")).data["results"] if row["id"] == member.pk)
+        self.assertEqual(row["devices"], ["mobile"])

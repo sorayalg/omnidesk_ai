@@ -5,13 +5,14 @@ from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
-from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
 from django.db import IntegrityError, transaction
 from django.urls import reverse
 from django.utils import timezone
 
 from apps.accounts.models import CustomUser
+from apps.accounts.organization_access import lock_admin_organization
 from apps.organizations.models import Organization
 from apps.subscriptions.models import Subscription
 from .models import Invitation
@@ -41,19 +42,7 @@ def send_invitation_email(invitation, token):
 
 
 def _authorized_organization(actor):
-    # Reload privileges so stale caller objects cannot retain revoked access.
-    user = CustomUser.objects.get(pk=actor.pk)
-    if not (
-        user.account_type == CustomUser.AccountType.ORGANIZATION
-        and user.is_active and user.email_verified_at is not None
-        and not user.is_staff and not user.is_superuser
-        and user.role == CustomUser.Role.ADMIN and user.organization_id
-    ):
-        raise PermissionDenied("Organization administrator access is required.")
-    organization = Organization.objects.select_for_update().get(pk=user.organization_id)
-    if not organization.is_active or not Subscription.objects.valid().filter(organization=organization).exists():
-        raise PermissionDenied("An active organization and valid subscription are required.")
-    return user, organization
+    return lock_admin_organization(actor)
 
 
 @transaction.atomic

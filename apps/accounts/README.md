@@ -37,6 +37,47 @@ Pages contain at most 50 accounts, ordered by last name, first name, and primary
 key. Request another page with `?page=2`; an invalid page returns `404`.
 `POST`, `PUT`, `PATCH`, and `DELETE` are unsupported.
 
+## Member access changes
+
+`PATCH /api/accounts/members/<id>/` is available only to eligible organization
+administrators and requires CSRF protection. It accepts `role`, `is_active`, or
+both, and returns the updated member in the directory schema:
+
+```json
+{"role": "manager", "is_active": true}
+```
+
+All other fields are rejected, including organization, email, verification,
+staff/superuser flags, passwords, and session versions. Foreign, internal, and
+missing target accounts all return the same `404` response. The list endpoint
+remains read-only; the detail endpoint supports only PATCH and OPTIONS.
+
+- Every organization must retain at least one active, email-verified admin.
+  Removing the last one returns `409` with `code: "last_admin"`.
+- To hand over management, promote an active verified member, have them sign in
+  to verify access, then demote or deactivate the departing administrator.
+  Multiple administrators are supported.
+- Reactivating an unverified account returns `400` (`unverified_account`).
+  Promoting an inactive or unverified member to admin returns `400`
+  (`ineligible_admin`); a verified inactive member can be activated and promoted
+  atomically in one request.
+- Mutations take an organization row lock and re-read the actor's privileges
+  after acquiring it. Member changes and invitation mutations share that lock
+  and authorization helper. Concurrent changes cannot both remove the last
+  administrator through these APIs.
+
+Deactivation increments a server-only session version, invalidating all previous
+session authentication hashes permanently. Reactivation requires a fresh login;
+old cookies do not regain access. Migration 0003 initializes existing accounts
+at version zero, preserving their current sessions and password hashes. Secret
+key fallbacks remain supported. Presence keys include the version so an old
+device cannot reappear online if Redis cleanup temporarily fails.
+
+The Team page provides Manage member settings with a separate confirmation
+before saving. If an admin demotes themselves, the browser returns to their
+account page; self-deactivation logs them out. These APIs do not implement a
+support-assisted recovery workflow for an unreachable sole administrator.
+
 - `role`: `admin`, `manager`, or `agent`.
 - `status`: `unverified` when email is unverified; otherwise `active` or `inactive`
   based on the account activation flag. This is account status, not online presence.

@@ -76,3 +76,13 @@ class OrganizationMemberSerializer(serializers.ModelSerializer):
 
     def get_devices(self, user):
         return self.context["presence"].get(user.pk, {}).get("devices", [])
+
+
+class UpdateMemberSerializer(StrictSerializer):
+    role = serializers.ChoiceField(choices=CustomUser.Role.choices, required=False)
+    is_active = serializers.BooleanField(required=False)
+
+    def validate(self, attrs):
+        if not attrs:
+            raise serializers.ValidationError("Provide a role or account activation change.")
+        return attrs

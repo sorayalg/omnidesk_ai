@@ -326,6 +326,8 @@ export default function Dashboard({ api, config }) {
               )}
               <Members
                 api={api}
+                config={config}
+                currentUserId={account?.id}
                 allowed={allowed}
                 onDenied={onDenied}
                 pollInterval={config.presenceInterval}

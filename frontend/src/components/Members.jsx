@@ -1,6 +1,8 @@
-import { copy, membersPageSummary } from "../messages";
+import { useState } from "react";
+import { copy, membersPageSummary, manageMemberLabel } from "../messages";
 import { useMembers } from "../hooks/useMembers";
 import { Alert, Icon, roleLabel } from "./ui";
+import MemberDialog from "./MemberDialog";
 
 function LastLogin({ value }) {
   if (!value) return copy.neverSignedIn;
@@ -70,14 +72,39 @@ function Devices({ presence, devices }) {
     .join(", ");
 }
 
-export default function Members({ api, allowed, onDenied, pollInterval }) {
+export default function Members({
+  api,
+  config,
+  currentUserId,
+  allowed,
+  onDenied,
+  pollInterval,
+}) {
+  const [editing, setEditing] = useState(null);
+  const [notice, setNotice] = useState("");
   const { data, page, error, loading, refresh, previous, next } = useMembers(
     api,
     allowed,
     onDenied,
     pollInterval,
   );
-  const disabled = !allowed || loading;
+  const disabled = !allowed || loading || editing !== null;
+  function saved(member) {
+    if (
+      member.id === currentUserId &&
+      (member.role !== "admin" || member.status !== "active")
+    ) {
+      window.location.replace(
+        member.status === "active"
+          ? config.urls.workspace
+          : config.urls.loginPage,
+      );
+      return;
+    }
+    setEditing(null);
+    setNotice(copy.memberUpdated);
+    refresh();
+  }
   return (
     <section className="panel" aria-labelledby="members-title">
       <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-6 py-5">
@@ -118,6 +145,11 @@ export default function Members({ api, allowed, onDenied, pollInterval }) {
           <Alert>{error}</Alert>
         </div>
       )}
+      {allowed && notice && (
+        <div className="m-5">
+          <Alert success>{notice}</Alert>
+        </div>
+      )}
       {allowed && data && data.results.length === 0 && !loading && (
         <p className="px-6 py-8 text-center text-sm text-slate-500">
           {copy.membersEmpty}
@@ -138,6 +170,7 @@ export default function Members({ api, allowed, onDenied, pollInterval }) {
                     copy.presence,
                     copy.devices,
                     copy.lastLogin,
+                    copy.action,
                   ].map((label) => (
                     <th
                       key={label}
@@ -181,6 +214,20 @@ export default function Members({ api, allowed, onDenied, pollInterval }) {
                     <td className="whitespace-nowrap px-6 py-5">
                       <LastLogin value={member.last_login} />
                     </td>
+                    <td className="px-6 py-5">
+                      <button
+                        type="button"
+                        className="min-h-9 text-sm font-medium text-brand-700 hover:underline"
+                        disabled={disabled}
+                        aria-label={manageMemberLabel(member.email)}
+                        onClick={() => {
+                          setNotice("");
+                          setEditing(member);
+                        }}
+                      >
+                        {copy.manageMember}
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -210,6 +257,16 @@ export default function Members({ api, allowed, onDenied, pollInterval }) {
             </div>
           </div>
         </>
+      )}
+      {editing && allowed && (
+        <MemberDialog
+          member={editing}
+          api={api}
+          config={config}
+          onClose={() => setEditing(null)}
+          onSaved={saved}
+          onDenied={onDenied}
+        />
       )}
     </section>
   );

@@ -139,3 +139,37 @@ test("presence sends no user identity and forwards cancellation through CSRF and
   assert.equal(calls[1].headers["X-CSRFToken"], "fresh-token");
   for (const call of calls) assert.equal(call.signal, controller.signal);
 });
+
+test("member changes use PATCH with fresh CSRF and return updated member data", async () => {
+  const calls = [];
+  const api = createApi(urls, async (url, options) => {
+    calls.push({ url, ...options });
+    return url === urls.csrf
+      ? Response.json({ csrf_token: "fresh-token" })
+      : Response.json({ id: 12, role: "manager", status: "active" });
+  });
+  assert.equal(
+    (await api.updateMember(12, { role: "manager" })).role,
+    "manager",
+  );
+  assert.equal(calls[1].url, "/api/accounts/members/12/");
+  assert.equal(calls[1].method, "PATCH");
+  assert.equal(calls[1].headers["X-CSRFToken"], "fresh-token");
+  assert.deepEqual(JSON.parse(calls[1].body), { role: "manager" });
+});
+
+test("member conflict codes are available without exposing raw error details", async () => {
+  const api = createApi(urls, async () =>
+    Response.json(
+      { code: "last_admin", detail: "private service detail" },
+      { status: 409 },
+    ),
+  );
+  await assert.rejects(
+    api.updateMember(12, { role: "agent" }),
+    (error) =>
+      error.status === 409 &&
+      error.code === "last_admin" &&
+      !error.message.includes("private"),
+  );
+});

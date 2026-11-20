@@ -37,7 +37,7 @@ def member_data(member):
 def ticket_queryset():
     last = TicketMessage.objects.filter(ticket_id=OuterRef("pk"), is_outbound=True,
         delivery="sent").order_by("-occurred_at", "-pk")
-    return Ticket.objects.select_related("mailbox", "assigned_to").annotate(
+    return Ticket.objects.select_related("mailbox", "assigned_to", "non_support_by").annotate(
         preview=Substr(Subquery(TicketMessage.objects.filter(ticket_id=OuterRef("pk")).order_by("-occurred_at", "-pk").values("body")[:1]), 1, 160),
         last_reply_at=Subquery(last.values("occurred_at")[:1]),
         last_reply_agent_id=Subquery(last.values("agent_id")[:1]),
@@ -54,6 +54,7 @@ def ticket_data(ticket):
         "mailbox_active": ticket.mailbox.is_active, "gmail_thread_id": ticket.gmail_thread_id,
         "assigned_to": member_data(ticket.assigned_to), "assigned_at": ticket.assigned_at,
         "assignment_version": ticket.assignment_version,
+        "non_support_by": member_data(ticket.non_support_by), "non_support_at": ticket.non_support_at,
         "last_reply": {"at": ticket.last_reply_at, "agent": {
             "id": ticket.last_reply_agent_id,
             "name": " ".join(filter(None, [ticket.last_reply_first_name, ticket.last_reply_last_name])).strip() or ticket.last_reply_email,
@@ -94,10 +95,10 @@ class TicketList(TicketView):
             page = max(1, int(request.query_params.get("page", 1)))
         except ValueError:
             raise APIValidationError("Invalid page.")
-        filtered = tickets if status == "all" else tickets.filter(status=status)
+        filtered = tickets.exclude(status="non_support") if status == "all" else tickets.filter(status=status)
         rows = ticket_queryset().filter(pk__in=filtered.values("pk")).order_by("-last_message_at", "-pk")
         offset = (page - 1) * 25
-        return Response({"counts": counts, "count": sum(counts.values()) if status == "all" else counts[status], "page": page,
+        return Response({"counts": counts, "count": sum(value for key, value in counts.items() if key != "non_support") if status == "all" else counts[status], "page": page,
                          "results": [ticket_data(ticket) for ticket in rows[offset:offset + 25]]})
 
 
@@ -117,8 +118,8 @@ class TicketDetail(TicketView):
                          "older_before": rows[49].pk if len(rows) > 50 else None})
 
     def patch(self, request, pk):
-        if not isinstance(request.data, dict) or set(request.data) != {"status"} or request.data["status"] not in ("pending", "resolved"):
-            raise APIValidationError("Choose pending or resolved.")
+        if not isinstance(request.data, dict) or set(request.data) != {"status"} or request.data["status"] not in ("pending", "resolved", "non_support"):
+            raise APIValidationError("Choose pending, resolved or non-support.")
         with transaction.atomic():
             actor = lock_member(request.user)
             ticket = get_object_or_404(Ticket.objects.select_for_update(), pk=pk,
@@ -127,7 +128,13 @@ class TicketDetail(TicketView):
             if ticket.status != target:
                 ticket.status = target
                 ticket.resolved_at = timezone.now() if target == "resolved" else None
-                ticket.save(update_fields=["status", "resolved_at"])
+                if target == "non_support":
+                    ticket.non_support_by = actor
+                    ticket.non_support_at = timezone.now()
+                else:
+                    ticket.non_support_by = None
+                    ticket.non_support_at = None
+                ticket.save(update_fields=["status", "resolved_at", "non_support_by", "non_support_at"])
                 if target == "resolved":
                     TicketResolution.objects.create(ticket=ticket, resolved_by=actor, resolved_at=ticket.resolved_at)
         return Response(status=204)
@@ -150,7 +157,7 @@ class MemberTicketAnalytics(TicketView):
         kind = request.query_params.get("kind", "assigned")
         rows = ticket_queryset().filter(organization_id=request.user.organization_id)
         if kind == "assigned":
-            rows = rows.filter(assigned_to=member).exclude(status="resolved")
+            rows = rows.filter(assigned_to=member).exclude(status__in=["resolved", "non_support"])
         elif kind == "resolved":
             ids = TicketResolution.objects.filter(ticket__organization_id=request.user.organization_id,
                 resolved_by=member, resolved_at__gte=after, resolved_at__lt=before).values("ticket_id")
@@ -179,7 +186,7 @@ class MemberActivity(TicketView):
         elif kind == 'pending':
             rows = rows.filter(assigned_to=member, status='pending')
         elif kind == 'assigned_open':
-            rows = rows.filter(assigned_to=member).exclude(status='resolved')
+            rows = rows.filter(assigned_to=member).exclude(status__in=['resolved', 'non_support'])
         else:
             raise APIValidationError('Invalid activity category.')
         page = page_number(request)

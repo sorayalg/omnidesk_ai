@@ -18,9 +18,11 @@ def company_analytics(request):
     statuses = {value: 0 for value in Ticket.Status.values}
     statuses.update({row['status']: row['total'] for row in tickets.values('status').annotate(total=Count('pk'))})
     total = sum(statuses.values())
+    support_total = total - statuses['non_support']
+    tickets = tickets.exclude(status='non_support')
     open_rows = tickets.exclude(status='resolved')
     assignments = TicketAssignmentEvent.objects.filter(ticket__organization_id=org, assigned_to__isnull=False)
-    resolutions = TicketResolution.objects.filter(ticket__organization_id=org)
+    resolutions = TicketResolution.objects.filter(ticket__organization_id=org).exclude(ticket__status='non_support')
     members = organization_members(org).order_by('first_name', 'last_name', 'email', 'pk')
     page = page_number(request)
     rows = list(members[(page - 1) * 25:page * 25])
@@ -45,7 +47,7 @@ def company_analytics(request):
             'unassigned_open': open_rows.filter(assigned_to__isnull=True).count(),
             'weekend_incoming': tickets.annotate(day=ExtractIsoWeekDay('received', tzinfo=zone)).filter(day__in=[6, 7]).count(),
             'reopened': tickets.exclude(status='resolved').filter(resolutions__isnull=False).values('pk').distinct().count(),
-            'resolved_rate': round(statuses['resolved'] * 100 / total, 1) if total else 0,
+            'resolved_rate': round(statuses['resolved'] * 100 / support_total, 1) if support_total else 0,
             'average_first_response_seconds': avg_response.total_seconds() if avg_response is not None else None,
             'oldest_pending_at': oldest_pending,
             'unattributed_resolved': tickets.filter(status='resolved', resolutions__isnull=True).count()},

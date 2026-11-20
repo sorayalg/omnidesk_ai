@@ -44,7 +44,7 @@ def analytics_data(request):
     start, end, after, before = period(request)
     org = request.user.organization_id
     tickets = Ticket.objects.filter(organization_id=org)
-    open_tickets = tickets.exclude(status="resolved")
+    open_tickets = tickets.exclude(status__in=["resolved", "non_support"])
     events = TicketResolution.objects.filter(ticket__organization_id=org,
         resolved_at__gte=after, resolved_at__lt=before)
     members = organization_members(org).order_by("first_name", "last_name", "email", "pk")

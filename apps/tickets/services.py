@@ -97,7 +97,7 @@ def ingest(mailbox, raw):
             return
     if outbound and ticket.first_replied_at is None:
         ticket.first_replied_at = occurred
-    if occurred >= ticket.last_message_at and (not ticket.resolved_at or occurred > ticket.resolved_at):
+    if ticket.status != "non_support" and occurred >= ticket.last_message_at and (not ticket.resolved_at or occurred > ticket.resolved_at):
         ticket.status = "first_replied" if outbound else "pending"
         ticket.resolved_at = None
     ticket.last_message_at = max(ticket.last_message_at, occurred)

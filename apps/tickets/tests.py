@@ -27,6 +27,46 @@ class TicketTests(MemberManagementSetup, TestCase):
             connected_at=timezone.now() - timedelta(hours=1), last_reconciled_at=timezone.now())
         self.other = Organization.objects.create(name="Other", is_active=True)
 
+    def test_non_support_move_filter_restore_and_company_analytics(self):
+        ticket = self.ticket()
+        self.client.force_login(self.agent)
+        url = reverse("tickets:detail", args=[ticket.pk])
+        self.assertEqual(self.client.patch(url, {"status": "non_support"}, content_type="application/json").status_code, 204)
+        self.assertEqual(self.client.get(reverse("tickets:list"), {"status": "all"}).data["count"], 0)
+        result = self.client.get(reverse("tickets:list"), {"status": "non_support"}).data
+        self.assertEqual(result["count"], 1)
+        self.assertEqual(result["results"][0]["id"], ticket.pk)
+        self.assertEqual(result["results"][0]["non_support_by"]["id"], self.agent.pk)
+        self.assertIsNotNone(result["results"][0]["non_support_at"])
+        original_time = result["results"][0]["non_support_at"]
+        self.client.patch(url, {"status": "non_support"}, content_type="application/json")
+        self.assertEqual(self.client.get(url).data["non_support_at"], original_time)
+        ingest(self.mailbox, self.raw("m2"))
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status, "non_support")
+        self.assertEqual(ticket.non_support_by_id, self.agent.pk)
+        self.client.force_login(self.admin)
+        summary = self.client.get(reverse("tickets:company-analytics")).data["summary"]
+        self.assertEqual(summary["non_support"], 1)
+        self.assertEqual(summary["unassigned_open"], 0)
+        self.assertEqual(summary["total"], 1)
+        self.assertEqual(self.client.patch(url, {"status": "pending"}, content_type="application/json").status_code, 204)
+        self.assertEqual(self.client.get(reverse("tickets:list"), {"status": "all"}).data["count"], 1)
+
+        ticket.refresh_from_db()
+        self.assertIsNone(ticket.non_support_by_id)
+        self.assertIsNone(ticket.non_support_at)
+
+    def test_non_support_transition_is_organization_scoped(self):
+        ticket = self.ticket()
+        ticket.organization = self.other
+        ticket.save()
+        self.client.force_login(self.agent)
+        self.assertEqual(self.client.patch(reverse("tickets:detail", args=[ticket.pk]),
+            {"status": "non_support"}, content_type="application/json").status_code, 404)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status, "pending")
+
     def raw(self, id="m1", sender="Customer <customer@example.com>", thread="thread1", **changes):
         return {"id": id, "threadId": thread, "internalDate": str(int(timezone.now().timestamp() * 1000)),
             "labelIds": ["SENT"] if sender == self.mailbox.email else ["INBOX"], "payload": {"mimeType": "text/plain",

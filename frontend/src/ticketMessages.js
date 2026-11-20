@@ -1,5 +1,10 @@
 const gettext = window.gettext || ((text) => text);
 export const ticketCopy = {
+  non_support: gettext("Non-support"),
+  nonSupportBy: gettext("Moved to non-support by"),
+  nonSupportUnknown: gettext("Transfer author not recorded"),
+  moveNonSupport: gettext("Move to non-support"),
+  restoreSupport: gettext("Return to support"),
   intakeHealth: gettext("Email intake status"),
   syncDelayed: gettext(
     "Email intake is delayed. Automatic retries are scheduled; messages still in Gmail will be checked again.",
@@ -134,7 +139,7 @@ export const ticketCopy = {
   lastReply: gettext("Last reply by"),
   noReply: gettext("No reply yet"),
   externalReply: gettext("Gmail"),
-  inactiveAssignee: gettext("Inactive member — reassignment needed"),
+  inactiveAssignee: gettext("Inactive member â€” reassignment needed"),
   conflict: gettext(
     "This assignment changed. The latest owner is shown; review it before trying again.",
   ),
@@ -184,7 +189,7 @@ export const ticketCopy = {
   older: gettext("Load older messages"),
   reply: gettext("Reply"),
   send: gettext("Send reply"),
-  sending: gettext("Sending…"),
+  sending: gettext("Sendingâ€¦"),
   uncertain: gettext(
     "Delivery is not confirmed. Check Gmail before sending again; this reply will not be resent automatically.",
   ),
@@ -197,5 +202,5 @@ export const ticketCopy = {
   gmail: gettext("Open in Gmail"),
   resolve: gettext("Mark resolved"),
   reopen: gettext("Reopen"),
-  loading: gettext("Loading…"),
+  loading: gettext("Loadingâ€¦"),
 };

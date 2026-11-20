@@ -44,6 +44,7 @@ class Ticket(models.Model):
         PENDING = "pending", "Pending"
         FIRST_REPLIED = "first_replied", "First replied"
         RESOLVED = "resolved", "Resolved"
+        NON_SUPPORT = "non_support", "Non-support"
 
     organization = models.ForeignKey("organizations.Organization", on_delete=models.PROTECT)
     mailbox = models.ForeignKey(GmailMailbox, on_delete=models.PROTECT, related_name="tickets")
@@ -60,11 +61,14 @@ class Ticket(models.Model):
         null=True, blank=True, related_name="assigned_tickets")
     assigned_at = models.DateTimeField(null=True, blank=True)
     assignment_version = models.PositiveBigIntegerField(default=0, editable=False)
+    non_support_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+        null=True, blank=True, related_name="non_support_tickets")
+    non_support_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["mailbox", "gmail_thread_id"], name="tickets_unique_mailbox_thread"),
-            models.CheckConstraint(condition=models.Q(status__in=["pending", "first_replied", "resolved"]), name="tickets_valid_status"),
+            models.CheckConstraint(condition=models.Q(status__in=["pending", "first_replied", "resolved", "non_support"]), name="tickets_valid_status"),
         ]
         indexes = [models.Index(fields=["organization", "status", "-last_message_at"], name="tickets_org_status_time")]
 

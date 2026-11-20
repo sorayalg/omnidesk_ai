@@ -82,6 +82,6 @@ def member_activity(request, member):
             'weekend_assignments': weekend.values('ticket_id').distinct().count(),
             'resolved_week': resolutions.values('ticket_id').distinct().count(),
             'pending': current.filter(status='pending').count(),
-            'assigned_open': current.exclude(status='resolved').count()},
+            'assigned_open': current.exclude(status__in=['resolved', 'non_support']).count()},
         'daily': [{'date': day, 'weekend': not monthly and day.weekday() >= 5,
             'assigned': daily_assigned.get(day, 0), 'resolved': daily_resolved.get(day, 0)} for day in buckets]}

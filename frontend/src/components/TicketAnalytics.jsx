@@ -173,6 +173,7 @@ export default function TicketAnalytics({
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             {[
               [t.totalTickets, data.summary.total],
+              [t.non_support, data.summary.non_support],
               [t.pendingNow, data.summary.pending],
               [t.first_replied, data.summary.first_replied],
               [t.resolved, data.summary.resolved],

@@ -40,7 +40,7 @@ class PresenceAPITests(PresenceSetup, TestCase):
         with patch("apps.accounts.views.heartbeat", return_value=True) as beat:
             self.assertEqual(client.post(self.url, {}, format="json").status_code, 403)
             token = client.get(reverse("accounts:csrf")).data["csrf_token"]
-            for payload in ({"user_id": self.admin.pk + 1}, {"organization_id": 99}, {"online": True}):
+            for payload in ({"user_id": self.admin.pk + 1}, {"organization_id": 99}, {"online": True}, {"device": "mobile"}):
                 self.assertEqual(client.post(self.url, payload, format="json", HTTP_X_CSRFTOKEN=token).status_code, 400)
             beat.assert_not_called()
             response = client.post(self.url, {}, format="json", HTTP_X_CSRFTOKEN=token)
@@ -84,6 +84,12 @@ class PresenceAPITests(PresenceSetup, TestCase):
             self.assertEqual(self.client.get(self.url).status_code, 405)
             beat.assert_not_called()
 
+    def test_device_hint_is_derived_from_request_headers(self):
+        with patch("apps.accounts.views.heartbeat", return_value=True) as beat:
+            response = self.client.post(self.url, {}, format="json", HTTP_USER_AGENT="Mozilla/5.0 (iPhone) Mobile Safari/604.1")
+            self.assertEqual(response.status_code, 204)
+            self.assertEqual(beat.call_args.args[2], "mobile")
+
     def test_store_outage_does_not_break_members_or_logout(self):
         inactive = self.member("inactive@example.com", is_active=False)
         with patch("apps.accounts.presence.client", side_effect=RedisError("private connection details")):
@@ -96,6 +102,7 @@ class PresenceAPITests(PresenceSetup, TestCase):
                 states = {row["id"]: row["presence"] for row in listing.data["results"]}
                 self.assertEqual(states[self.admin.pk], "unknown")
                 self.assertEqual(states[inactive.pk], "offline")
+                self.assertTrue(all(row["devices"] == [] for row in listing.data["results"]))
                 self.assertEqual(self.client.post(reverse("accounts:logout"), {}, format="json").status_code, 204)
             self.assertEqual(self.client.get(reverse("accounts:me")).status_code, 403)
 
@@ -138,9 +145,10 @@ class PresenceRedisTests(PresenceSetup, TestCase):
         self.assertLessEqual(self.redis.ttl(key), 90)
         fingerprint = presence.session_fingerprint(self.client.session.session_key)
         self.assertNotEqual(fingerprint, self.client.session.session_key)
-        self.assertEqual(self.redis.zrange(key, 0, -1), [fingerprint])
+        entry = fingerprint + ":unknown"
+        self.assertEqual(self.redis.zrange(key, 0, -1), [entry])
         server_seconds, _ = self.redis.time()
-        self.redis.zadd(key, {fingerprint: server_seconds - 1})
+        self.redis.zadd(key, {entry: server_seconds - 1})
         self.assertEqual(self.states()[self.admin.pk], "offline")
         self.client.post(self.url, {}, format="json")
         self.assertEqual(self.states()[self.admin.pk], "online")
@@ -175,3 +183,56 @@ class PresenceRedisTests(PresenceSetup, TestCase):
         scores = self.redis.zrange(key, 0, -1, withscores=True)
         self.states()
         self.assertEqual(self.redis.zrange(key, 0, -1, withscores=True), scores)
+
+    def test_online_devices_are_distinct_and_follow_logout(self):
+        mobile = APIClient()
+        mobile.force_login(self.admin)
+        second_mobile = APIClient()
+        second_mobile.force_login(self.admin)
+        desktop_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140.0"
+        mobile_agent = "Mozilla/5.0 (iPhone) Mobile Safari/604.1"
+        self.client.post(self.url, {}, format="json", HTTP_USER_AGENT=desktop_agent)
+        mobile.post(self.url, {}, format="json", HTTP_USER_AGENT=mobile_agent)
+        second_mobile.post(self.url, {}, format="json", HTTP_USER_AGENT=mobile_agent)
+        def record():
+            return self.client.get(reverse("accounts:members")).data["results"][0]
+        row = record()
+        self.assertEqual(row["devices"], ["desktop", "mobile"])
+        self.assertEqual(row["presence"], "online")
+        self.assertNotIn(self.client.session.session_key, str(row))
+        self.assertNotIn(presence.session_fingerprint(self.client.session.session_key), str(row))
+        self.assertNotIn(desktop_agent, str(row))
+        mobile.post(reverse("accounts:logout"), {}, format="json")
+        self.assertEqual(record()["devices"], ["desktop", "mobile"])
+        second_mobile.post(reverse("accounts:logout"), {}, format="json")
+        self.assertEqual(record()["devices"], ["desktop"])
+
+    def test_changed_hint_replaces_session_and_expired_device_is_hidden(self):
+        key = presence.presence_key(self.organization.pk, self.admin.pk)
+        session = self.client.session.session_key
+        presence.heartbeat(self.admin, session, "desktop")
+        presence.heartbeat(self.admin, session, "tablet")
+        self.assertEqual(self.redis.zcard(key), 1)
+        self.assertEqual(self.client.get(reverse("accounts:members")).data["results"][0]["devices"], ["tablet"])
+        presence.heartbeat(self.admin, "another-session", "mobile")
+        seconds, _ = self.redis.time()
+        self.redis.zadd(key, {presence.session_fingerprint("another-session") + ":mobile": seconds - 1})
+        row = self.client.get(reverse("accounts:members")).data["results"][0]
+        self.assertEqual(row["devices"], ["tablet"])
+        self.redis.expire(key, 0)
+        row = self.client.get(reverse("accounts:members")).data["results"][0]
+        self.assertEqual(row["presence"], "offline")
+        self.assertEqual(row["devices"], [])
+
+    def test_legacy_presence_entries_remain_online_until_next_heartbeat(self):
+        key = presence.presence_key(self.organization.pk, self.admin.pk)
+        fingerprint = presence.session_fingerprint(self.client.session.session_key)
+        seconds, _ = self.redis.time()
+        self.redis.zadd(key, {fingerprint: seconds + 90})
+        self.redis.expire(key, 90)
+        row = self.client.get(reverse("accounts:members")).data["results"][0]
+        self.assertEqual(row["presence"], "online")
+        self.assertEqual(row["devices"], ["unknown"])
+        presence.heartbeat(self.admin, self.client.session.session_key, "desktop")
+        self.assertEqual(self.redis.zcard(key), 1)
+        self.assertEqual(self.client.get(reverse("accounts:members")).data["results"][0]["devices"], ["desktop"])

@@ -230,6 +230,7 @@ class FrontendBrowserTests(StaticLiveServerTestCase):
             page.clock.install()
             heartbeats = []
             remote_online = True
+            admin_devices = ["desktop", "mobile"]
 
             def heartbeat(route):
                 self.assertEqual(route.request.method, "POST")
@@ -243,6 +244,7 @@ class FrontendBrowserTests(StaticLiveServerTestCase):
                 data = response.json()
                 for row in data["results"]:
                     row["presence"] = "online" if row["id"] == self.admin.pk or (row["id"] == member.pk and remote_online) else "offline"
+                    row["devices"] = admin_devices if row["id"] == self.admin.pk else ["mobile"] if remote_online else []
                 route.fulfill(response=response, json=data)
 
             page.route("**/api/accounts/presence/", heartbeat)
@@ -257,11 +259,19 @@ class FrontendBrowserTests(StaticLiveServerTestCase):
             row = table.get_by_role("row").filter(has_text="online@example.com")
             expect(row.get_by_role("cell", name="Online", exact=True)).to_be_visible()
             expect(row.get_by_role("cell", name="Active", exact=True)).to_be_visible()
+            expect(row.get_by_role("cell", name="Mobile", exact=True)).to_be_visible()
+            admin_row = table.get_by_role("row").filter(has_text="admin@example.com")
+            expect(admin_row.get_by_role("cell", name="Desktop, Mobile", exact=True)).to_be_visible()
+            page.screenshot(path=str(Path(tempfile.gettempdir()) / "omnidesk-device-presence.png"), full_page=True)
             remote_online = False
+            admin_devices = ["mobile"]
             with page.expect_request("**/api/accounts/presence/"):
                 page.clock.fast_forward(31000)
             expect(row.get_by_role("cell", name="Offline", exact=True)).to_be_visible()
             expect(row.get_by_role("cell", name="Active", exact=True)).to_be_visible()
+            expect(row.get_by_role("cell", name="Mobile", exact=True)).to_have_count(0)
+            expect(admin_row.get_by_role("cell", name="Mobile", exact=True)).to_be_visible()
+            expect(admin_row.get_by_role("cell", name="Desktop, Mobile", exact=True)).to_have_count(0)
             self.assertGreaterEqual(len(heartbeats), 2)
             page.get_by_role("button", name="Sign out", exact=True).click()
             page.wait_for_url("**/login/")

@@ -55,6 +55,21 @@ function Presence({ value }) {
   );
 }
 
+function Devices({ presence, devices }) {
+  if (presence === "unknown") return copy.unavailable;
+  if (presence !== "online") return "-";
+  const labels = {
+    desktop: copy.desktop,
+    mobile: copy.mobile,
+    tablet: copy.tablet,
+    unknown: copy.unknownDevice,
+  };
+  const values = Array.isArray(devices) ? [...new Set(devices)] : [];
+  return (values.length ? values : ["unknown"])
+    .map((kind) => labels[kind] || copy.unknownDevice)
+    .join(", ");
+}
+
 export default function Members({ api, allowed, onDenied, pollInterval }) {
   const { data, page, error, loading, refresh, previous, next } = useMembers(
     api,
@@ -74,7 +89,7 @@ export default function Members({ api, allowed, onDenied, pollInterval }) {
             {copy.membersHelp}
           </p>
           <p className="mt-1 text-sm leading-6 text-slate-500">
-            {copy.presenceHelp}
+            {copy.presenceHelp} {copy.devicesHelp}
           </p>
         </div>
         <button
@@ -121,6 +136,7 @@ export default function Members({ api, allowed, onDenied, pollInterval }) {
                     copy.role,
                     copy.status,
                     copy.presence,
+                    copy.devices,
                     copy.lastLogin,
                   ].map((label) => (
                     <th
@@ -155,6 +171,12 @@ export default function Members({ api, allowed, onDenied, pollInterval }) {
                     </td>
                     <td className="px-6 py-5">
                       <Presence value={member.presence} />
+                    </td>
+                    <td className="whitespace-nowrap px-6 py-5">
+                      <Devices
+                        presence={member.presence}
+                        devices={member.devices}
+                      />
                     </td>
                     <td className="whitespace-nowrap px-6 py-5">
                       <LastLogin value={member.last_login} />

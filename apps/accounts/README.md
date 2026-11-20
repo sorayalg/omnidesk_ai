@@ -26,7 +26,8 @@ Responses use `Cache-Control: no-store` and standard page-number pagination:
       "role": "admin",
       "status": "active",
       "last_login": null,
-      "presence": "offline"
+      "presence": "offline",
+      "devices": []
     }
   ]
 }
@@ -45,6 +46,9 @@ key. Request another page with `?page=2`; an invalid page returns `404`.
 - `presence`: `online` for a recent browser heartbeat, `offline` when none is
   current, or `unknown` when Redis is unavailable. Inactive/unverified accounts
   always show offline. Account activation and presence are independent columns.
+- `devices`: distinct current online device categories in stable order:
+  `desktop`, `mobile`, `tablet`, `unknown`. Empty for offline accounts or when
+  availability is unknown. No session identifiers or raw browser headers are exposed.
 
 Password hashes, verification tokens, permissions, and internal account fields
 are excluded from both the query projection and response schema.
@@ -87,10 +91,27 @@ Configure `PRESENCE_REDIS_URL` for the private shared Redis service (Compose
 default: `redis://redis:6379/1`). Presence uses an isolated key prefix and does not
 change the existing application cache or throttle configuration.
 
+### Device hints
+
+Each heartbeat derives a coarse device label from its `User-Agent` header, not
+from client-provided JSON or the session ID. The parser recognizes common desktop,
+phone, and tablet browser patterns. Missing, oversized, bot, or unrecognized
+headers produce `unknown`. A desktop label covers both laptops and desktops;
+tablet desktop mode and spoofed headers can misidentify a device. These labels
+never influence authentication or authorization.
+
+Only the fixed device category is appended to the session fingerprint in Redis.
+Raw User-Agent strings are neither retained nor returned by this feature.
+An atomic heartbeat replaces any older category for the same session. Different
+sessions remain independent, while the directory reports deduplicated device
+categories only for unexpired entries. Logout removes every category for the
+current session, including legacy fingerprint-only entries. Existing entries
+remain online with an unknown device until their next heartbeat or expiry.
+
 ## Validation
 
 ```sh
-docker compose run --rm --no-deps web python manage.py test apps.accounts.test_members_api apps.accounts.test_presence apps.invitations --noinput
+docker compose run --rm --no-deps web python manage.py test apps.accounts.test_members_api apps.accounts.test_presence apps.accounts.test_devices apps.invitations --noinput
 ```
 
 Frontend build, unit tests, and the optional browser regression check are

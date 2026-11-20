@@ -48,6 +48,7 @@ export function useMembers(api, allowed, onDenied, pollInterval = 30000) {
                   results: previous.results.map((member) => ({
                     ...member,
                     presence: "unknown",
+                    devices: [],
                   })),
                 }
               : null,

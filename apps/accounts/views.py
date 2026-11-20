@@ -20,6 +20,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import CustomUser
+from .devices import device_type
 from .permissions import HasActiveOrganization, IsOrganizationAdmin
 from .presence import end_session, heartbeat, member_presence
 from .serializers import OrganizationMemberSerializer
@@ -87,7 +88,8 @@ class PresenceHeartbeatView(SessionAccountView):
         # Identity is exclusively session-owned; reject impersonation fields.
         serializer = StrictSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        if not heartbeat(request.user, request.session.session_key):
+        device = device_type(request.headers.get("User-Agent", ""))
+        if not heartbeat(request.user, request.session.session_key, device):
             return Response({"detail": "Presence temporarily unavailable."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(status=status.HTTP_204_NO_CONTENT)
 

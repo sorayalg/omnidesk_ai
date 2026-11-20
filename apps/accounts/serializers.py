@@ -59,10 +59,11 @@ class LoginSerializer(StrictSerializer):
 class OrganizationMemberSerializer(serializers.ModelSerializer):
     status = serializers.SerializerMethodField()
     presence = serializers.SerializerMethodField()
+    devices = serializers.SerializerMethodField()
 
     class Meta:
         model = CustomUser
-        fields = ["id", "first_name", "last_name", "email", "role", "status", "last_login", "presence"]
+        fields = ["id", "first_name", "last_name", "email", "role", "status", "last_login", "presence", "devices"]
         read_only_fields = fields
 
     def get_status(self, user):
@@ -71,4 +72,7 @@ class OrganizationMemberSerializer(serializers.ModelSerializer):
         return "active" if user.is_active else "inactive"
 
     def get_presence(self, user):
-        return self.context["presence"].get(user.pk, "unknown")
+        return self.context["presence"].get(user.pk, {}).get("presence", "unknown")
+
+    def get_devices(self, user):
+        return self.context["presence"].get(user.pk, {}).get("devices", [])

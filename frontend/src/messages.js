@@ -77,6 +77,14 @@ export const copy = {
   membersEmpty: gettext("No members to display."),
   lastLogin: gettext("Last sign-in"),
   presence: gettext("Presence"),
+  devices: gettext("Devices"),
+  desktop: gettext("Desktop"),
+  mobile: gettext("Mobile"),
+  tablet: gettext("Tablet"),
+  unknownDevice: gettext("Unknown device"),
+  devicesHelp: gettext(
+    "Device labels are estimates for currently online sessions.",
+  ),
   online: gettext("Online"),
   offline: gettext("Offline"),
   presenceHelp: gettext(

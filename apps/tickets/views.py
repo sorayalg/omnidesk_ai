@@ -60,7 +60,7 @@ def ticket_data(ticket):
             if engineering_ready and (not latest or engineering_ready >= latest.occurred_at):
                 waiting = "awaiting_support_reply"
     return {"id": ticket.pk, "subject": ticket.subject, "customer_email": ticket.customer_email,
-        "customer_name": ticket.customer_name, "status": ticket.status, "waiting_status": waiting, "mailbox": ticket.mailbox.email,
+        "customer_company": ticket.customer_company, "customer_name": ticket.customer_name, "status": ticket.status, "waiting_status": waiting, "mailbox": ticket.mailbox.email,
         "preview": ticket.preview or "",
         "last_message_at": ticket.last_message_at, "first_replied_at": ticket.first_replied_at,
         "mailbox_active": ticket.mailbox.is_active, "gmail_thread_id": ticket.gmail_thread_id,

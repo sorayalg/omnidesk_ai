@@ -814,20 +814,35 @@ export function Conversation({
             <h2 className="text-lg font-semibold leading-7 tracking-tight text-slate-800 wrap-anywhere">
               {ticket.subject}
             </h2>
-            <div className="flex items-center gap-2">
-              <Avatar
-                name={ticket.customer_name || ticket.customer_email}
-                small
-              />
-              <div className="min-w-0">
-                <p className="text-xs font-medium text-slate-700 wrap-anywhere">
-                  {ticket.customer_name || ticket.customer_email}
-                </p>
-                <p className="text-xs text-slate-400 wrap-anywhere">
-                  {ticket.customer_email}
-                </p>
+            <dl
+              className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs sm:grid-cols-3"
+              aria-label="Customer contact details"
+            >
+              <div>
+                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                  Company
+                </dt>
+                <dd className="mt-1 font-medium text-slate-900 wrap-anywhere">
+                  {ticket.customer_company || "Not provided"}
+                </dd>
               </div>
-            </div>
+              <div>
+                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                  Customer
+                </dt>
+                <dd className="mt-1 font-medium text-slate-900 wrap-anywhere">
+                  {ticket.customer_name || "Not provided"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                  Email
+                </dt>
+                <dd className="mt-1 text-slate-700 wrap-anywhere">
+                  {ticket.customer_email}
+                </dd>
+              </div>
+            </dl>
           </header>
           <div className="grid lg:grid-cols-[minmax(0,1fr)_220px]">
             <aside

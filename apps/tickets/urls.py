@@ -1,9 +1,16 @@
 from django.urls import path
 from . import views, engineering
 from .support_drafts import SupportDraftView
+from .screenshots import ScreenshotList, ScreenshotContent
+from .comments import CommentList, CommentDetail, CommentImage
 
 app_name = "tickets"
 urlpatterns = [
+    path("engineering/<int:pk>/comments/", CommentList.as_view(), name="engineering-comments"),
+    path("engineering/comments/<int:pk>/", CommentDetail.as_view(), name="engineering-comment"),
+    path("engineering/comment-images/<int:pk>/", CommentImage.as_view(), name="engineering-comment-image"),
+    path("<int:pk>/screenshots/", ScreenshotList.as_view(), name="screenshots"),
+    path("screenshots/<int:pk>/", ScreenshotContent.as_view(), name="screenshot-content"),
     path("engineering/<int:pk>/updates/", engineering.EngineeringUpdateView.as_view(), name="engineering-update"),
     path("<int:pk>/support-draft/", SupportDraftView.as_view(), name="support-draft"),
     path("<int:pk>/engineering-summary/", engineering.EngineeringSummary.as_view(), name="engineering-summary"),

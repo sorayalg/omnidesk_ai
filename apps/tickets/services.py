@@ -88,13 +88,16 @@ def ingest(mailbox, raw):
         message.delivery = TicketMessage.Delivery.SENT
         message.save(update_fields=["gmail_message_id", "delivery"])
     else:
-        _, created = TicketMessage.objects.get_or_create(ticket=ticket, gmail_message_id=raw["id"], defaults={
+        message, created = TicketMessage.objects.get_or_create(ticket=ticket, gmail_message_id=raw["id"], defaults={
             "message_id": headers.get("message-id", "")[:998], "in_reply_to": headers.get("in-reply-to", "")[:998],
             "sender_email": sender, "body": body, "body_truncated": truncated,
             "has_attachments": attachments, "is_outbound": outbound,
             "delivery": "sent" if outbound else "received", "occurred_at": occurred})
         if not created:
             return
+    if not outbound:
+        from .screenshots import index_images
+        index_images(ticket, message, raw.get("payload", {}))
     if outbound and ticket.first_replied_at is None:
         ticket.first_replied_at = occurred
     if ticket.status != "non_support" and occurred >= ticket.last_message_at and (not ticket.resolved_at or occurred > ticket.resolved_at):

@@ -52,6 +52,7 @@ class Ticket(models.Model):
     subject = models.CharField(max_length=998)
     customer_email = models.EmailField()
     customer_name = models.CharField(max_length=200, blank=True)
+    customer_company = models.CharField(max_length=200, blank=True)
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
     created_at = models.DateTimeField(auto_now_add=True)
     last_message_at = models.DateTimeField()
@@ -133,6 +134,7 @@ class EngineeringTicket(models.Model):
     description = models.TextField()
     description_doc = models.JSONField(default=dict, blank=True)
     result_doc = models.JSONField(default=dict, blank=True)
+    linked_urls = models.JSONField(default=list, blank=True)
     status = models.CharField(max_length=20, default="pending", choices=[("pending", "Pending"), ("in_progress", "In progress"), ("resolved", "Resolved")])
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="engineering_referrals")
     assigned_to = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="engineering_tickets")
@@ -151,6 +153,8 @@ class EngineeringTicket(models.Model):
 
 
 class EngineeringNotification(models.Model):
+    kind = models.CharField(max_length=20, default="result", choices=[("result", "Result"), ("mention", "Mention")])
+    comment = models.ForeignKey("EngineeringComment", on_delete=models.CASCADE, null=True, blank=True)
     recipient = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     engineering_ticket = models.ForeignKey(EngineeringTicket, on_delete=models.CASCADE)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -172,3 +176,38 @@ class EngineeringUpdate(models.Model):
 
     class Meta:
         ordering = ["created_at", "pk"]
+
+
+class TicketScreenshot(models.Model):
+    ticket = models.ForeignKey(Ticket, on_delete=models.CASCADE, related_name="screenshots")
+    message = models.ForeignKey(TicketMessage, on_delete=models.CASCADE, null=True, blank=True)
+    uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True)
+    filename = models.CharField(max_length=200)
+    mime_type = models.CharField(max_length=40)
+    remote_attachment_id = models.CharField(max_length=500, blank=True)
+    content = models.BinaryField(default=bytes, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["message", "remote_attachment_id"], condition=~models.Q(remote_attachment_id=""), name="tickets_unique_screenshot")]
+
+
+class EngineeringComment(models.Model):
+    engineering_ticket = models.ForeignKey(EngineeringTicket, on_delete=models.CASCADE, related_name="comments")
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    body = models.TextField()
+    mentions = models.ManyToManyField(settings.AUTH_USER_MODEL, related_name="engineering_mentions", blank=True)
+    request_id = models.UUIDField(unique=True, default=uuid.uuid4)
+    version = models.PositiveIntegerField(default=1)
+    created_at = models.DateTimeField(auto_now_add=True)
+    edited_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["created_at", "pk"]
+
+
+class EngineeringCommentImage(models.Model):
+    comment = models.ForeignKey(EngineeringComment, on_delete=models.CASCADE, related_name="images")
+    filename = models.CharField(max_length=200)
+    mime_type = models.CharField(max_length=40)
+    content = models.BinaryField()

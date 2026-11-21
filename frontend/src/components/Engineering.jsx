@@ -1,3 +1,5 @@
+import EngineeringComments from "./EngineeringComments";
+import EngineeringAlerts from "./EngineeringAlerts";
 import { useEffect, useRef, useState, lazy, Suspense } from "react";
 import { Alert, dateText as timeText } from "./ui";
 const Editor = lazy(() => import("./RichTextEditor"));
@@ -197,6 +199,13 @@ export default function Engineering({ api, account }) {
         </button>
       </header>
       <Alert>{error}</Alert>
+      <EngineeringAlerts
+        api={api}
+        onSelectEngineering={choose}
+        onSelect={(id) => {
+          location.href = `/tickets/?ticket=${id}`;
+        }}
+      />
       <div role="status" className="text-sm text-slate-600">
         {notice}
       </div>
@@ -388,12 +397,13 @@ export default function Engineering({ api, account }) {
                   <div className="min-w-0">
                     <nav
                       aria-label="Investigation sections"
-                      className="flex gap-4 border-b border-slate-200 px-5"
+                      className="flex flex-wrap gap-4 border-b border-slate-200 px-5"
                     >
                       {[
                         ["description", "Issue description"],
                         ["result", "Investigation result"],
                         ["history", "History"],
+                        ["attachments", "Images & links"],
                       ].map(([value, label]) => (
                         <button
                           key={value}
@@ -407,7 +417,13 @@ export default function Engineering({ api, account }) {
                     </nav>
                     <div className="bg-slate-100/70 p-4 sm:p-5">
                       {
-                        <div className={tab === "history" ? "hidden" : ""}>
+                        <div
+                          className={
+                            ["history", "attachments"].includes(tab)
+                              ? "hidden"
+                              : ""
+                          }
+                        >
                           <div className="mb-3 flex items-center justify-between gap-2">
                             <h3 className="text-xs font-semibold text-slate-700">
                               {tab === "description"
@@ -450,6 +466,73 @@ export default function Engineering({ api, account }) {
                           </p>
                         </div>
                       }
+                      {tab === "attachments" && (
+                        <section className="space-y-6 rounded-xl border border-slate-200 bg-white p-5">
+                          {["customer", "support"].map((source) => (
+                            <div key={source}>
+                              <h3 className="mb-3 text-base font-bold text-slate-900">
+                                {source === "customer"
+                                  ? "Customer screenshots"
+                                  : "Support screenshots"}
+                              </h3>
+                              <div className="grid grid-cols-2 gap-3">
+                                {ticket.screenshots
+                                  ?.filter((image) => image.source === source)
+                                  .map((image) => (
+                                    <a
+                                      key={image.id}
+                                      href={image.url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="overflow-hidden rounded-lg border border-slate-200"
+                                    >
+                                      <img
+                                        className="h-32 w-full bg-slate-50 object-contain"
+                                        src={image.url}
+                                        alt={image.filename}
+                                      />
+                                      <span className="block truncate p-2 text-xs text-slate-600">
+                                        {image.filename}
+                                      </span>
+                                    </a>
+                                  ))}
+                              </div>
+                              {!ticket.screenshots?.some(
+                                (image) => image.source === source,
+                              ) && (
+                                <p className="text-xs text-slate-500">
+                                  No screenshots attached.
+                                </p>
+                              )}
+                            </div>
+                          ))}
+                          <div>
+                            <h3 className="mb-3 text-base font-bold text-slate-900">
+                              Related URLs
+                            </h3>
+                            {ticket.linked_urls?.length ? (
+                              <ul className="list-disc space-y-2 ps-5">
+                                {ticket.linked_urls.map((url, index) => (
+                                  <li key={index}>
+                                    <a
+                                      className="text-sm text-sky-800 underline wrap-anywhere"
+                                      href={url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                    >
+                                      {url}
+                                    </a>
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : (
+                              <p className="text-xs text-slate-500">
+                                No URLs added.
+                              </p>
+                            )}
+                          </div>
+                        </section>
+                      )}
                       {tab === "history" && (
                         <section className="space-y-4 rounded-lg border border-slate-200 bg-white p-5">
                           <h3 className="text-sm font-semibold text-slate-800">
@@ -489,6 +572,31 @@ export default function Engineering({ api, account }) {
                     aria-label="Investigation details"
                     className="space-y-5 border-t border-slate-200 bg-white p-4 xl:border-s xl:border-t-0"
                   >
+                    <section className="space-y-3 border-b border-slate-100 pb-4">
+                      <h3 className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                        Customer details
+                      </h3>
+                      <dl className="space-y-3 text-xs">
+                        <div>
+                          <dt className="text-slate-500">Company</dt>
+                          <dd className="mt-1 font-medium text-slate-900 wrap-anywhere">
+                            {ticket.customer?.company || "Not provided"}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-slate-500">Customer</dt>
+                          <dd className="mt-1 font-medium text-slate-900 wrap-anywhere">
+                            {ticket.customer?.name || "Not provided"}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-slate-500">Email</dt>
+                          <dd className="mt-1 text-slate-700 wrap-anywhere">
+                            {ticket.customer?.email}
+                          </dd>
+                        </div>
+                      </dl>
+                    </section>
                     <div>
                       <h3 className="mb-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                         Ownership
@@ -576,6 +684,11 @@ export default function Engineering({ api, account }) {
                     </dl>
                   </aside>
                 </div>
+                <EngineeringComments
+                  key={ticket.id}
+                  api={api}
+                  ticketId={ticket.id}
+                />
               </>
             )}
           </div>

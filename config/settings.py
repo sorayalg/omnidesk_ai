@@ -188,3 +188,6 @@ OPENAI_SUMMARY_MODEL = os.environ.get("OPENAI_SUMMARY_MODEL", "gpt-4.1-mini")
 AI_SUMMARY_PROVIDER = os.environ.get("AI_SUMMARY_PROVIDER", "gemini")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 GEMINI_SUMMARY_MODEL = os.environ.get("GEMINI_SUMMARY_MODEL", "gemini-3.5-flash-lite")
+
+# A screenshot is limited to 5 MB (base64 adds approximately one third).
+DATA_UPLOAD_MAX_MEMORY_SIZE = 8 * 1024 * 1024

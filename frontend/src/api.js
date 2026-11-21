@@ -47,6 +47,29 @@ export function createApi(urls, fetcher = (...args) => fetch(...args)) {
   }
 
   return {
+    engineeringComments: async (id, before, signal) =>
+      (
+        await request(
+          `${urls.tickets}engineering/${id}/comments/${before ? `?before=${before}` : ""}`,
+          { signal },
+        )
+      ).json(),
+    createEngineeringComment: async (id, data) =>
+      (
+        await mutation(
+          `${urls.tickets}engineering/${id}/comments/`,
+          data,
+          "POST",
+        )
+      ).json(),
+    editEngineeringComment: async (id, data) =>
+      (
+        await mutation(
+          `${urls.tickets}engineering/comments/${id}/`,
+          data,
+          "PATCH",
+        )
+      ).json(),
     addEngineeringUpdate: async (id, body) =>
       (
         await mutation(
@@ -83,11 +106,25 @@ export function createApi(urls, fetcher = (...args) => fetch(...args)) {
       ).json(),
     engineeringDetail: async (id, signal) =>
       (await request(`${urls.tickets}engineering/${id}/`, { signal })).json(),
-    referEngineering: async (support_ticket_id, description) =>
+    ticketScreenshots: async (id) =>
+      (await request(`${urls.tickets}${id}/screenshots/`)).json(),
+    importCustomerScreenshots: async (id) =>
+      (
+        await mutation(
+          `${urls.tickets}${id}/screenshots/`,
+          { import_customer: true },
+          "POST",
+        )
+      ).json(),
+    uploadScreenshot: async (id, file) =>
+      (
+        await mutation(`${urls.tickets}${id}/screenshots/`, file, "POST")
+      ).json(),
+    referEngineering: async (support_ticket_id, description, details = {}) =>
       (
         await mutation(
           `${urls.tickets}engineering/`,
-          { support_ticket_id, description },
+          { support_ticket_id, description, ...details },
           "POST",
         )
       ).json(),

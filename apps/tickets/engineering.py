@@ -9,6 +9,7 @@ from apps.accounts.permissions import HasActiveOrganization
 from .access import lock_member
 from .models import Ticket, EngineeringTicket, EngineeringNotification, EngineeringUpdate
 from .analytics import organization_members
+from .screenshots import screenshot_data
 
 
 def data(row):
@@ -16,6 +17,9 @@ def data(row):
         return {"id": user.pk, "name": user.get_full_name().strip() or user.email} if user else None
     return {"id": row.pk, "support_ticket_id": row.support_ticket_id,
         "subject": row.support_ticket.subject, "description": row.description,
+        "customer": {"name": row.support_ticket.customer_name, "company": row.support_ticket.customer_company, "email": row.support_ticket.customer_email},
+        "linked_urls": row.linked_urls,
+        "screenshots": [screenshot_data(image) for image in row.support_ticket.screenshots.select_related("uploaded_by").all()],
         "status": row.status, "result": row.result, "description_doc": row.description_doc, "result_doc": row.result_doc, "created_by": person(row.created_by),
         "assigned_to": person(row.assigned_to), "resolved_by": person(row.resolved_by),
         "created_at": row.created_at, "updated_at": row.updated_at, "resolved_at": row.resolved_at,
@@ -54,7 +58,7 @@ class EngineeringList(SessionAccountView):
             "engineers": [{"id": user.pk, "name": user.get_full_name().strip() or user.email} for user in engineers]})
 
     def post(self, request):
-        if not isinstance(request.data, dict) or set(request.data) != {"support_ticket_id", "description"}:
+        if not isinstance(request.data, dict) or not {"support_ticket_id", "description"}.issubset(request.data) or set(request.data) - {"support_ticket_id", "description", "description_doc", "customer_name", "customer_company", "linked_urls"}:
             raise ValidationError("Support ticket and description are required.")
         description = request.data["description"]
         pk = request.data["support_ticket_id"]
@@ -70,7 +74,26 @@ class EngineeringList(SessionAccountView):
             existing = rows(actor).filter(support_ticket=ticket).first()
             if existing:
                 return Response(data(existing))
-            row = EngineeringTicket.objects.create(support_ticket=ticket, description=description.strip(), created_by=actor)
+            from .rich_text import clean_document
+            from django.core.validators import URLValidator
+            from django.core.exceptions import ValidationError as DjangoValidationError
+            doc = {}
+            if "description_doc" in request.data:
+                doc, description = clean_document(request.data["description_doc"])
+                if not description: raise ValidationError("Describe the issue before sending.")
+            urls = request.data.get("linked_urls", [])
+            if not isinstance(urls, list) or len(urls) > 10: raise ValidationError("Maximum 10 URLs.")
+            validator = URLValidator(schemes=["http", "https"])
+            for url in urls:
+                if not isinstance(url, str) or len(url) > 2000: raise ValidationError("Invalid URL.")
+                try: validator(url)
+                except DjangoValidationError: raise ValidationError("Use a valid http or https URL.")
+            for field in ("customer_name", "customer_company"):
+                value = request.data.get(field, getattr(ticket, field))
+                if not isinstance(value, str) or len(value) > 200: raise ValidationError("Customer details must be at most 200 characters.")
+                setattr(ticket, field, value.strip())
+            ticket.save(update_fields=["customer_name", "customer_company"])
+            row = EngineeringTicket.objects.create(support_ticket=ticket, description=description.strip(), description_doc=doc, linked_urls=urls, created_by=actor)
             return Response(data(rows(actor).get(pk=row.pk)), status=201)
 
 
@@ -138,7 +161,7 @@ class EngineeringNotifications(SessionAccountView):
         query = EngineeringNotification.objects.filter(recipient=request.user,
             engineering_ticket__support_ticket__organization_id=request.user.organization_id, read_at__isnull=True).select_related("engineering_ticket__support_ticket")
         return Response({"count": query.count(), "results": [{"id": row.pk, "engineering_ticket_id": row.engineering_ticket_id,
-            "support_ticket_id": row.engineering_ticket.support_ticket_id, "subject": row.engineering_ticket.support_ticket.subject} for row in query.order_by("-created_at")[:25]]})
+            "kind": row.kind, "comment_id": row.comment_id, "support_ticket_id": row.engineering_ticket.support_ticket_id, "subject": row.engineering_ticket.support_ticket.subject} for row in query.order_by("-created_at")[:25]]})
 
     def patch(self, request):
         if not isinstance(request.data, dict) or set(request.data) != {"id"} or not isinstance(request.data["id"], int):
@@ -171,7 +194,20 @@ class EngineeringSummary(SessionAccountView):
         ticket = get_object_or_404(Ticket, pk=pk, organization_id=request.user.organization_id)
         if ticket.status == "non_support":
             raise ValidationError("Return this ticket to support first.")
-        return Response(summarize(ticket))
+        import json
+        from .ai_summary import INSTRUCTIONS
+        keys = ["issue_description", "customer_impact", "steps_to_reproduce", "expected_actual", "environment_errors", "support_checks", "engineering_request", "missing_information"]
+        instructions = INSTRUCTIONS + "\nFor this form return ONLY a JSON object, no markdown fences. Use exactly these keys: " + ", ".join(keys) + ". Each value must be a string containing only the content of that section, without headings. Use newlines for bullet items. Keep the section values in the customer's language. Do not rename the keys. Use 'Not provided' where evidence is missing."
+        result = summarize(ticket, instructions=instructions)
+        try:
+            parsed = json.loads(result["description"])
+        except (ValueError, TypeError):
+            parsed = {"issue_description": result["description"]}
+        if not isinstance(parsed, dict) or any(not isinstance(parsed.get(key, ""), str) for key in keys):
+            from .ai_summary import SummaryUnavailable
+            raise SummaryUnavailable()
+        sections = {key: parsed.get(key, "") for key in keys}
+        return Response({**result, "sections": sections})
 
 
 class EngineeringUpdateView(SessionAccountView):

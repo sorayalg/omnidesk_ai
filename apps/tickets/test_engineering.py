@@ -186,3 +186,80 @@ class EngineeringTests(MemberManagementSetup, TestCase):
         self.assertEqual(self.client.get(url).data["description"], "Updated investigation")
         response = self.client.patch(url, {"status": "resolved", "result_doc": document}, format="json")
         self.assertEqual(response.status_code, 200)
+
+    def test_referral_customer_details_links_and_screenshots(self):
+        import base64
+        from .models import TicketScreenshot
+        self.client.force_login(self.agent)
+        image = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jCFEAAAAASUVORK5CYII=")
+        upload = self.client.post(reverse("tickets:screenshots", args=[self.ticket.pk]),
+            {"filename": "export.png", "mime_type": "image/png", "data": base64.b64encode(image).decode()}, format="json")
+        self.assertEqual(upload.status_code, 201)
+        self.assertEqual(upload.data["source"], "support")
+        self.assertEqual(self.client.get(upload.data["url"]).content, image)
+        response = self.client.post(self.list_url, {"support_ticket_id": self.ticket.pk, "description": "Export failure", "customer_name": "Ada", "customer_company": "Acme", "linked_urls": ["https://example.com/export"]}, format="json")
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["customer"], {"name": "Ada", "company": "Acme", "email": self.ticket.customer_email})
+        self.assertEqual(response.data["linked_urls"], ["https://example.com/export"])
+        self.assertEqual(response.data["screenshots"][0]["id"], upload.data["id"])
+        self.client.force_login(self.engineer)
+        self.assertEqual(self.client.get(upload.data["url"]).status_code, 200)
+        self.assertEqual(self.client.post(reverse("tickets:screenshots", args=[self.ticket.pk]), {"import_customer": True}, format="json").status_code, 403)
+        other = Organization.objects.create(name="Foreign", is_active=True)
+        self.ticket.organization = other
+        self.ticket.save()
+        self.assertEqual(self.client.get(upload.data["url"]).status_code, 404)
+
+    def test_referral_rejects_unsafe_url_and_invalid_image(self):
+        response = self.client.post(self.list_url, {"support_ticket_id": self.ticket.pk, "description": "Issue", "linked_urls": ["javascript:alert(1)"]}, format="json")
+        self.assertEqual(response.status_code, 400)
+        response = self.client.post(reverse("tickets:screenshots", args=[self.ticket.pk]), {"filename": "bad.svg", "mime_type": "image/svg+xml", "data": "PHN2Zz4="}, format="json")
+        self.assertEqual(response.status_code, 400)
+
+    def test_customer_screenshot_indexed_from_gmail(self):
+        from .models import TicketMessage, TicketScreenshot
+        from .screenshots import index_images
+        message = TicketMessage.objects.create(ticket=self.ticket, sender_email="customer@example.com", body="Screenshot", occurred_at=timezone.now())
+        index_images(self.ticket, message, {"parts": [{"mimeType": "image/png", "filename": "customer.png", "body": {"attachmentId": "remote1", "size": 128}}]})
+        index_images(self.ticket, message, {"parts": [{"mimeType": "image/png", "filename": "customer.png", "body": {"attachmentId": "remote1", "size": 128}}]})
+        self.assertEqual(TicketScreenshot.objects.count(), 1)
+        self.assertIsNone(TicketScreenshot.objects.get().uploaded_by_id)
+
+    def test_engineering_comments_mentions_images_and_edits(self):
+        from uuid import uuid4
+        import base64
+        from .models import EngineeringComment, EngineeringNotification
+        pk = self.refer()
+        url = reverse("tickets:engineering-comments", args=[pk])
+        payload = {"body": "Please check @Engineer", "mentions": [self.engineer.pk], "request_id": str(uuid4()),
+            "images": [{"filename": "proof.png", "mime_type": "image/png", "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jCFEAAAAASUVORK5CYII="}]}
+        response = self.client.post(url, payload, format="json")
+        self.assertEqual(response.status_code, 201)
+        comment_id = response.data["id"]
+        image_url = response.data["images"][0]["url"]
+        self.assertEqual(self.client.post(url, payload, format="json").status_code, 200)
+        self.assertEqual(EngineeringComment.objects.count(), 1)
+        self.assertEqual(EngineeringNotification.objects.filter(kind="mention", recipient=self.engineer).count(), 1)
+        self.assertEqual(self.client.get(image_url).status_code, 200)
+        edit_url = reverse("tickets:engineering-comment", args=[comment_id])
+        self.client.force_login(self.engineer)
+        self.assertFalse(self.client.get(url).data["results"][0]["can_edit"])
+        self.assertEqual(self.client.patch(edit_url, {"body": "Changed", "expected_version": 1}, format="json").status_code, 403)
+        self.assertEqual(self.client.get(reverse("tickets:engineering-notifications")).data["results"][0]["kind"], "mention")
+        self.client.force_login(self.agent)
+        edit = {"body": "Updated @Engineer", "mentions": [self.engineer.pk], "expected_version": 1}
+        response = self.client.patch(edit_url, edit, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNotNone(response.data["edited_at"])
+        self.assertEqual(len(response.data["images"]), 1)
+        self.assertEqual(EngineeringNotification.objects.filter(kind="mention").count(), 1)
+        self.assertEqual(self.client.patch(edit_url, edit, format="json").status_code, 409)
+        other = Organization.objects.create(name="Another org", is_active=True)
+        foreign = self.member("foreign-engineer@example.com", organization=other, role="engineer")
+        self.assertEqual(self.client.post(url, {"body": "Test", "mentions": [foreign.pk], "request_id": str(uuid4())}, format="json").status_code, 400)
+        from apps.subscriptions.models import Subscription
+        Subscription.objects.create(organization=other, starts_at=self.subscription.starts_at, ends_at=self.subscription.ends_at)
+        self.client.force_login(foreign)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.get(image_url).status_code, 404)
+        self.assertEqual(self.client.patch(edit_url, {"body": "X", "expected_version": 2}, format="json").status_code, 404)

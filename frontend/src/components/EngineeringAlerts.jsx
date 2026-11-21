@@ -1,5 +1,9 @@
 import { useEffect, useState } from "react";
-export default function EngineeringAlerts({ api, onSelect }) {
+export default function EngineeringAlerts({
+  api,
+  onSelect,
+  onSelectEngineering,
+}) {
   const [data, setData] = useState(null),
     [refresh, setRefresh] = useState(0),
     [error, setError] = useState("");
@@ -40,9 +44,19 @@ export default function EngineeringAlerts({ api, onSelect }) {
         >
           <button
             className="text-start text-emerald-900"
-            onClick={() => onSelect(row.support_ticket_id)}
+            onClick={() => {
+              if (row.kind === "mention") {
+                if (onSelectEngineering)
+                  onSelectEngineering(row.engineering_ticket_id);
+                else
+                  location.href = `/engineering/?engineering=${row.engineering_ticket_id}`;
+              } else onSelect(row.support_ticket_id);
+            }}
           >
-            Engineering result ready: {row.subject} (ENG-
+            {row.kind === "mention"
+              ? "You were mentioned:"
+              : "Engineering result ready:"}{" "}
+            {row.subject} (ENG-
             {row.engineering_ticket_id})
           </button>
           <button

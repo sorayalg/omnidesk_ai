@@ -40,6 +40,11 @@ export default function Account({ api, config }) {
               {ticketCopy.tickets}
             </a>
           )}
+          {account?.can_access_workspace && (
+            <a className="btn-secondary mb-4 ms-2" href="/engineering/">
+              Engineering tickets
+            </a>
+          )}
           <SignOut api={api} config={config} onError={setError} />
         </div>
       </section>

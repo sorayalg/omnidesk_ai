@@ -56,3 +56,63 @@
     @apply bg-brand-50 font-semibold text-brand-700;
   }
 }
+
+.rich-document {
+  font-family: "Segoe UI", Arial, sans-serif;
+  font-size: 16px;
+  line-height: 1.85;
+  color: #0f172a;
+  overflow-wrap: anywhere;
+}
+.rich-document p {
+  margin: 0 0 0.75em;
+}
+.rich-document h1 {
+  font-size: 1.65em;
+  font-weight: 700;
+  margin: 1em 0 0.5em;
+}
+.rich-document h2 {
+  font-size: 1.35em;
+  font-weight: 650;
+  margin: 1em 0 0.5em;
+}
+.rich-document h3 {
+  font-size: 1.15em;
+  font-weight: 650;
+  margin: 1em 0 0.5em;
+}
+.rich-document ul {
+  list-style: disc;
+  padding-inline-start: 1.75em;
+}
+.rich-document ol {
+  list-style: decimal;
+  padding-inline-start: 1.75em;
+}
+.rich-document li p {
+  margin-bottom: 0.25em;
+}
+.rich-document blockquote {
+  border-inline-start: 3px solid #94a3b8;
+  padding-inline-start: 1em;
+  color: #475569;
+}
+.rich-document pre {
+  white-space: pre-wrap;
+  background: #f1f5f9;
+  border-radius: 6px;
+  padding: 1em;
+  font-family: monospace;
+  font-size: 0.875em;
+}
+.rich-document code {
+  background: #f1f5f9;
+  border-radius: 3px;
+  padding: 0.1em 0.25em;
+  font-family: monospace;
+}
+.rich-document hr {
+  border-top: 1px solid #cbd5e1;
+  margin: 1.5em 0;
+}

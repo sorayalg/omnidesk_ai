@@ -1,8 +1,15 @@
 from django.urls import path
-from . import views
+from . import views, engineering
+from .support_drafts import SupportDraftView
 
 app_name = "tickets"
 urlpatterns = [
+    path("engineering/<int:pk>/updates/", engineering.EngineeringUpdateView.as_view(), name="engineering-update"),
+    path("<int:pk>/support-draft/", SupportDraftView.as_view(), name="support-draft"),
+    path("<int:pk>/engineering-summary/", engineering.EngineeringSummary.as_view(), name="engineering-summary"),
+    path("engineering/", engineering.EngineeringList.as_view(), name="engineering-list"),
+    path("engineering/notifications/", engineering.EngineeringNotifications.as_view(), name="engineering-notifications"),
+    path("engineering/<int:pk>/", engineering.EngineeringDetail.as_view(), name="engineering-detail"),
     path("", views.TicketList.as_view(), name="list"),
     path("<int:pk>/", views.TicketDetail.as_view(), name="detail"),
     path("<int:pk>/reply/", views.TicketReply.as_view(), name="reply"),

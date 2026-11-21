@@ -54,6 +54,92 @@ class SerialBrowserHandler(StaticFilesHandler):
 
 class FrontendBrowserTests(StaticLiveServerTestCase):
     static_handler = SerialBrowserHandler
+    def test_engineering_rich_editor_persists_formatting(self):
+        from apps.tickets.models import GmailMailbox, Ticket, EngineeringTicket
+        mailbox = GmailMailbox.objects.create(organization=self.organization, email="support@example.com", connected_by=self.admin,
+            history_id="1", connected_at=timezone.now())
+        support = Ticket.objects.create(organization=self.organization, mailbox=mailbox, gmail_thread_id="rich",
+            subject="Readable engineering issue", customer_email="customer@example.com", last_message_at=timezone.now())
+        ticket = EngineeringTicket.objects.create(support_ticket=support, created_by=self.admin, description="Original issue")
+        with sync_playwright() as playwright:
+            browser = self.launch(playwright)
+            page = browser.new_page(viewport={"width":1440,"height":1000})
+            errors=[]
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            self.login(page)
+            page.wait_for_url("**/dashboard/")
+            page.goto(self.live_server_url+f"/engineering/?engineering={ticket.pk}")
+            editor=page.get_by_role("textbox",name="Issue description",exact=True)
+            expect(editor).to_have_attribute("contenteditable","true")
+            editor.fill("Updated export investigation")
+            editor.press("Control+a")
+            page.get_by_role("button",name="Bold",exact=True).click()
+            page.get_by_label("Issue description text color",exact=True).select_option("#1e40af")
+            expect(editor.locator("strong")).to_have_text("Updated export investigation")
+            page.get_by_role("button",name="Save changes",exact=True).click()
+            expect(page.get_by_text("Changes saved.",exact=True)).to_be_visible()
+            page.reload()
+            editor=page.get_by_role("textbox",name="Issue description",exact=True)
+            expect(editor.locator("strong")).to_have_text("Updated export investigation")
+            self.assertIn("30, 64, 175",editor.locator("span[style]").first.evaluate("e=>getComputedStyle(e).color"))
+            page.get_by_role("button",name="Investigation result",exact=True).click()
+            page.get_by_role("textbox",name="Investigation result",exact=True).fill("Fixed the export timeout")
+            page.get_by_role("button",name="History",exact=True).click()
+            page.get_by_role("button",name="Investigation result",exact=True).click()
+            expect(page.get_by_role("textbox",name="Investigation result",exact=True)).to_have_text("Fixed the export timeout")
+            page.get_by_role("button",name="Resolve and notify support",exact=True).click()
+            expect(page.get_by_role("textbox",name="Investigation result",exact=True)).to_have_attribute("contenteditable","false")
+            page.set_viewport_size({"width":390,"height":844})
+            self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
+            self.assertEqual(errors,[])
+            browser.close()
+
+    def test_engineering_handoff_and_result(self):
+        from apps.tickets.models import GmailMailbox, Ticket
+        engineer = CustomUser.objects.create_user("engineer@example.com", "Strong-pass-927!", first_name="Sam",
+            organization=self.organization, role="engineer", is_active=True, email_verified_at=timezone.now())
+        mailbox = GmailMailbox.objects.create(organization=self.organization, email="support@example.com",
+            connected_by=self.admin, history_id="1", connected_at=timezone.now())
+        ticket = Ticket.objects.create(organization=self.organization, mailbox=mailbox, gmail_thread_id="engineering",
+            subject="Investigate broken export", customer_email="customer@example.com", last_message_at=timezone.now())
+        with sync_playwright() as playwright:
+            browser = self.launch(playwright)
+            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            self.login(page)
+            page.wait_for_url("**/dashboard/")
+            page.goto(self.live_server_url + f"/tickets/?ticket={ticket.pk}")
+            page.get_by_role("button", name="Refer to engineering", exact=True).click()
+            page.route("**/engineering-summary/", lambda route: route.fulfill(json={"description": "Export fails on the final step", "message_count": 55}))
+            page.get_by_role("button", name="Draft with AI", exact=True).click()
+            expect(page.get_by_label("Describe the issue and what needs investigation")).to_have_value("Export fails on the final step")
+            expect(page.get_by_text("Draft generated from 55 messages.", exact=False)).to_be_visible()
+            page.get_by_role("button", name="Create engineering ticket").click()
+            link = page.get_by_role("link", name="Engineering ticket #", exact=False)
+            expect(link).to_be_visible()
+            link.click()
+            expect(page.get_by_text("Export fails on the final step", exact=True)).to_be_visible()
+            context = browser.new_context(viewport={"width": 1440, "height": 1000})
+            engineer_page = context.new_page()
+            engineer_page.on("pageerror", lambda error: errors.append(str(error)))
+            self.login(engineer_page, "engineer@example.com")
+            engineer_page.wait_for_url(self.live_server_url + "/")
+            engineer_page.goto(page.url)
+            engineer_page.get_by_role("button", name="Assign to me", exact=True).click()
+            engineer_page.get_by_role("button", name="Investigation result", exact=True).click()
+            expect(engineer_page.get_by_role("textbox", name="Investigation result", exact=True)).to_have_attribute("contenteditable", "true")
+            engineer_page.get_by_role("textbox", name="Investigation result", exact=True).fill("Fixed export timeout")
+            engineer_page.get_by_role("button", name="Resolve and notify support").click()
+            expect(engineer_page.get_by_role("textbox", name="Investigation result", exact=True)).to_have_attribute("contenteditable", "false")
+            page.goto(self.live_server_url + f"/tickets/?ticket={ticket.pk}")
+            expect(page.get_by_text("Fixed export timeout", exact=True)).to_be_visible()
+            expect(page.get_by_role("button", name="Engineering result ready:", exact=False)).to_be_visible()
+            page.set_viewport_size({"width": 390, "height": 844})
+            self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
+            self.assertEqual(errors, [])
+            browser.close()
+
     def test_inbox_tabs_show_all_awaiting_and_my_tickets(self):
         from apps.tickets.models import GmailMailbox, Ticket
         mailbox = GmailMailbox.objects.create(organization=self.organization, email="support@example.com",

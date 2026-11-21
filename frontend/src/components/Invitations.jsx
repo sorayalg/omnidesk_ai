@@ -68,6 +68,7 @@ export function InviteDialog({ config, controller, onClose, onCreated }) {
           required
         >
           <option value="agent">{copy.agent}</option>
+          <option value="engineer">Engineer</option>
           <option value="manager">{copy.manager}</option>
           <option value="admin">{copy.admin}</option>
         </select>

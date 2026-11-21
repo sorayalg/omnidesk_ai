@@ -6,6 +6,7 @@ import Login from "./pages/Login";
 import Account from "./pages/Account";
 import Dashboard from "./pages/Dashboard";
 import TicketsPage from "./pages/Tickets";
+import EngineeringPage from "./pages/Engineering";
 import MemberActivity from "./pages/MemberActivity";
 import { copy } from "./messages";
 import { PresenceProvider } from "./components/PresenceProvider";
@@ -37,6 +38,7 @@ const Page = {
   account: Account,
   dashboard: Dashboard,
   tickets: TicketsPage,
+  engineering: EngineeringPage,
   activity: MemberActivity,
 }[config.page];
 createRoot(document.getElementById("app")).render(

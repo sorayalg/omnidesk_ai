@@ -180,3 +180,11 @@ LOGGING = {
     "handlers": {"console": {"class": "logging.StreamHandler", "filters": ["oauth_query"]}},
     "loggers": {"django.server": {"handlers": ["console"], "level": "INFO", "propagate": False}},
 }
+
+# Server-side AI credentials; never included in frontend config.
+OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
+OPENAI_SUMMARY_MODEL = os.environ.get("OPENAI_SUMMARY_MODEL", "gpt-4.1-mini")
+
+AI_SUMMARY_PROVIDER = os.environ.get("AI_SUMMARY_PROVIDER", "gemini")
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+GEMINI_SUMMARY_MODEL = os.environ.get("GEMINI_SUMMARY_MODEL", "gemini-3.5-flash-lite")

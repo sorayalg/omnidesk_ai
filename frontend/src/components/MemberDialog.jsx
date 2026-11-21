@@ -112,6 +112,7 @@ export default function MemberDialog({
           required
         >
           <option value="agent">{copy.agent}</option>
+          <option value="engineer">Engineer</option>
           <option value="manager">{copy.manager}</option>
           <option value="admin" disabled={!verified || !active}>
             {copy.admin}

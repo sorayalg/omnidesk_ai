@@ -126,3 +126,49 @@ class TicketMessage(models.Model):
             models.CheckConstraint(condition=models.Q(delivery__in=["received", "sending", "sent", "uncertain"]), name="tickets_valid_delivery"),
         ]
         ordering = ["occurred_at", "pk"]
+
+
+class EngineeringTicket(models.Model):
+    support_ticket = models.ForeignKey(Ticket, on_delete=models.PROTECT, related_name="engineering_tickets")
+    description = models.TextField()
+    description_doc = models.JSONField(default=dict, blank=True)
+    result_doc = models.JSONField(default=dict, blank=True)
+    status = models.CharField(max_length=20, default="pending", choices=[("pending", "Pending"), ("in_progress", "In progress"), ("resolved", "Resolved")])
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="engineering_referrals")
+    assigned_to = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="engineering_tickets")
+    result = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    resolved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="engineering_resolutions")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["support_ticket"], name="engineering_one_referral"),
+            models.CheckConstraint(condition=models.Q(status__in=["pending", "in_progress", "resolved"]), name="engineering_valid_status"),
+        ]
+        ordering = ["-updated_at", "-pk"]
+
+
+class EngineeringNotification(models.Model):
+    recipient = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    engineering_ticket = models.ForeignKey(EngineeringTicket, on_delete=models.CASCADE)
+    created_at = models.DateTimeField(auto_now_add=True)
+    read_at = models.DateTimeField(null=True, blank=True)
+
+
+class SupportDraft(models.Model):
+    source_message = models.OneToOneField(TicketMessage, on_delete=models.CASCADE, related_name="support_draft")
+    body = models.TextField(blank=True)
+    generating_until = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class EngineeringUpdate(models.Model):
+    engineering_ticket = models.ForeignKey(EngineeringTicket, on_delete=models.CASCADE, related_name="updates")
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    body = models.TextField()
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["created_at", "pk"]

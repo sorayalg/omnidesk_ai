@@ -47,6 +47,60 @@ export function createApi(urls, fetcher = (...args) => fetch(...args)) {
   }
 
   return {
+    addEngineeringUpdate: async (id, body) =>
+      (
+        await mutation(
+          `${urls.tickets}engineering/${id}/updates/`,
+          { body },
+          "POST",
+        )
+      ).json(),
+    supportDraft: async (id, signal) =>
+      (
+        await mutation(
+          `${urls.tickets}${id}/support-draft/`,
+          {},
+          "POST",
+          signal,
+        )
+      ).json(),
+    summarizeEngineering: async (id) =>
+      (
+        await mutation(`${urls.tickets}${id}/engineering-summary/`, {}, "POST")
+      ).json(),
+    engineeringList: async (
+      status = "pending",
+      page = 1,
+      signal,
+      search = "",
+      mine = false,
+    ) =>
+      (
+        await request(
+          `${urls.tickets}engineering/?status=${encodeURIComponent(status)}&page=${page}&q=${encodeURIComponent(search)}&mine=${mine ? "1" : "0"}`,
+          { signal },
+        )
+      ).json(),
+    engineeringDetail: async (id, signal) =>
+      (await request(`${urls.tickets}engineering/${id}/`, { signal })).json(),
+    referEngineering: async (support_ticket_id, description) =>
+      (
+        await mutation(
+          `${urls.tickets}engineering/`,
+          { support_ticket_id, description },
+          "POST",
+        )
+      ).json(),
+    updateEngineering: async (id, data) =>
+      (
+        await mutation(`${urls.tickets}engineering/${id}/`, data, "PATCH")
+      ).json(),
+    engineeringNotifications: async (signal) =>
+      (
+        await request(`${urls.tickets}engineering/notifications/`, { signal })
+      ).json(),
+    readEngineeringNotification: (id) =>
+      mutation(`${urls.tickets}engineering/notifications/`, { id }, "PATCH"),
     companyAnalytics: async (page = 1, signal) =>
       (
         await request(`${urls.tickets}analytics/company/?page=${page}`, {

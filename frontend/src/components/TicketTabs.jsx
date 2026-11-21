@@ -36,7 +36,12 @@ export default function TicketTabs({ label, items, value, onChange, prefix }) {
           onKeyDown={(event) => navigate(event, index)}
           className={`relative shrink-0 border-b-2 px-4 py-3 text-sm font-medium transition focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-sky-500 ${value === item.value ? "border-sky-600 text-sky-700" : "border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-800"}`}
         >
-          {item.label}
+          <span className="block">{item.label}</span>
+          {item.count !== undefined && (
+            <span className="mt-1 block text-xs font-normal tabular-nums opacity-75">
+              {item.count == null ? "?" : item.count}
+            </span>
+          )}
         </button>
       ))}
     </div>

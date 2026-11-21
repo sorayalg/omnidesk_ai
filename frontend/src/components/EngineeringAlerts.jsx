@@ -1,0 +1,65 @@
+import { useEffect, useState } from "react";
+export default function EngineeringAlerts({ api, onSelect }) {
+  const [data, setData] = useState(null),
+    [refresh, setRefresh] = useState(0),
+    [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer;
+    async function load() {
+      try {
+        const next = await api.engineeringNotifications(controller.signal);
+        if (!controller.signal.aborted) {
+          setData(next);
+          setError("");
+        }
+      } catch {
+        if (!controller.signal.aborted)
+          setError("Engineering notifications could not be loaded.");
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(load, 30000);
+      }
+    }
+    load();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [api, refresh]);
+  return (
+    <div className="space-y-2">
+      {error && (
+        <p role="status" className="text-xs text-amber-700">
+          {error}
+        </p>
+      )}
+      {data?.results.map((row) => (
+        <div
+          key={row.id}
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm"
+        >
+          <button
+            className="text-start text-emerald-900"
+            onClick={() => onSelect(row.support_ticket_id)}
+          >
+            Engineering result ready: {row.subject} (ENG-
+            {row.engineering_ticket_id})
+          </button>
+          <button
+            className="text-xs underline"
+            onClick={async () => {
+              try {
+                await api.readEngineeringNotification(row.id);
+                setRefresh((v) => v + 1);
+              } catch {
+                setError("Could not mark notification as read.");
+              }
+            }}
+          >
+            Mark read
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}

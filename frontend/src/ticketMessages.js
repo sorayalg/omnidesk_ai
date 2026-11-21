@@ -1,5 +1,9 @@
 const gettext = window.gettext || ((text) => text);
 export const ticketCopy = {
+  awaiting_support_reply: gettext("Awaiting support reply"),
+  awaiting_engineering_reply: gettext("Awaiting engineering reply"),
+  awaiting_customer_reply: gettext("Awaiting customer reply"),
+  referredEngineering: gettext("Referred to engineering team"),
   non_support: gettext("Non-support"),
   nonSupportBy: gettext("Moved to non-support by"),
   nonSupportUnknown: gettext("Transfer author not recorded"),
@@ -156,7 +160,7 @@ export const ticketCopy = {
   firstRepliedHelp: gettext("A reply has been sent"),
   resolvedHelp: gettext("Completed conversations"),
   connectedMailboxes: gettext("Connected mailboxes"),
-  tickets: gettext("Tickets"),
+  tickets: gettext("Support tickets"),
   pending: gettext("Pending"),
   first_replied: gettext("First replied"),
   resolved: gettext("Resolved"),

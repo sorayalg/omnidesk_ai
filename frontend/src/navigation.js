@@ -3,6 +3,7 @@ export function dashboardView(hash) {
   return [
     "overview",
     "tickets",
+    "engineering",
     "team",
     "organization",
     "subscription",

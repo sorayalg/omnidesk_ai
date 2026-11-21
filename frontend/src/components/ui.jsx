@@ -125,7 +125,11 @@ export function dateText(value) {
 
 export function roleLabel(role) {
   return (
-    { admin: copy.admin, manager: copy.manager, agent: copy.agent }[role] ||
-    copy.notAssigned
+    {
+      admin: copy.admin,
+      manager: copy.manager,
+      agent: copy.agent,
+      engineer: "Engineer",
+    }[role] || copy.notAssigned
   );
 }

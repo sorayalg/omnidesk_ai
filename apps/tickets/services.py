@@ -181,6 +181,8 @@ def sync_mailbox(mailbox_id):
 def reply(ticket, actor, body, request_id):
     with transaction.atomic():
         actor = lock_member(actor)
+        if actor.role == "engineer":
+            raise ValidationError("Engineers cannot send customer email.")
         ticket = Ticket.objects.select_for_update(of=("self",)).select_related("mailbox").get(pk=ticket.pk)
         if ticket.organization_id != actor.organization_id:
             raise ValidationError("Ticket unavailable.")

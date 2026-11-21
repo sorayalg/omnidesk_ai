@@ -23,6 +23,7 @@ def render_account_page(request, page):
         "account": _("My account | OmniDesk"),
         "dashboard": _("Admin dashboard | OmniDesk"),
         "tickets": _("Tickets | OmniDesk"),
+        "engineering": _("Engineering | OmniDesk"),
         "activity": _("Member activity | OmniDesk"),
     }
     config = {
@@ -54,7 +55,7 @@ def render_account_page(request, page):
 def secure_page_response(response):
     response["Content-Security-Policy"] = (
         "default-src 'none'; script-src 'self'; style-src 'self'; "
-        "connect-src 'self'; img-src 'self'; font-src 'self'; "
+        "style-src-attr 'unsafe-inline'; connect-src 'self'; img-src 'self'; font-src 'self'; "
         "form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
     )
     response["Referrer-Policy"] = "no-referrer"
@@ -121,3 +122,14 @@ def ticket_activity_page(request, member_id):
         raise PermissionDenied
     get_object_or_404(organization_members(request.user.organization_id), pk=member_id)
     return render_account_page(request, "activity")
+
+
+@never_cache
+@require_GET
+def engineering_page(request):
+    if not request.user.is_authenticated:
+        return redirect("login")
+    from .permissions import HasActiveOrganization
+    if not HasActiveOrganization().has_permission(request, None):
+        raise PermissionDenied
+    return render_account_page(request, "engineering")

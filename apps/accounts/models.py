@@ -17,6 +17,7 @@ class CustomUser(AbstractUser):
         ADMIN = "admin", "Organization administrator"
         MANAGER = "manager", "Support manager"
         AGENT = "agent", "Support agent"
+        ENGINEER = "engineer", "Engineer"
 
     username = None
     email = models.EmailField("email address", unique=True)
@@ -58,7 +59,7 @@ class CustomUser(AbstractUser):
                     | models.Q(
                         account_type="organization",
                         organization__isnull=False,
-                        role__in=["admin", "manager", "agent"],
+                        role__in=["admin", "manager", "agent", "engineer"],
                         is_staff=False,
                         is_superuser=False,
                     )

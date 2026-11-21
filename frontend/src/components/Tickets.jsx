@@ -1,3 +1,5 @@
+import EngineeringLink from "./EngineeringLink";
+import EngineeringAlerts from "./EngineeringAlerts";
 import { useEffect, useRef, useState } from "react";
 import { Alert, Icon } from "./ui";
 import { ticketCopy as t } from "../ticketMessages";
@@ -5,6 +7,9 @@ import TicketAnalytics from "./TicketAnalytics";
 import TicketTabs from "./TicketTabs";
 
 const statusStyle = {
+  awaiting_support_reply: "bg-amber-50 text-amber-900 ring-amber-200",
+  awaiting_engineering_reply: "bg-violet-50 text-violet-900 ring-violet-200",
+  awaiting_customer_reply: "bg-sky-50 text-sky-900 ring-sky-200",
   non_support: "bg-slate-100 text-slate-600 ring-slate-300",
   pending: "bg-amber-50 text-amber-800 ring-amber-200",
   first_replied: "bg-sky-50 text-sky-800 ring-sky-200",
@@ -61,7 +66,9 @@ export default function Tickets({ api, admin = false, account }) {
   const [status, setStatus] = useState("all");
   const [ownership, setOwnership] = useState("all");
   const [page, setPage] = useState(1);
-  const [selected, setSelected] = useState(null);
+  const [selected, setSelected] = useState(
+    () => Number(new URLSearchParams(location.search).get("ticket")) || null,
+  );
   const [data, setData] = useState(null);
   const [mailboxes, setMailboxes] = useState(null);
   const [members, setMembers] = useState([]);
@@ -161,21 +168,25 @@ export default function Tickets({ api, admin = false, account }) {
   }
   const loaded = data && data.page === page;
   const inboxTab =
-    status === "non_support"
-      ? "non_support"
-      : ownership === "mine"
-        ? "mine"
-        : status === "pending"
-          ? "awaiting"
-          : "all";
+    ownership === "engineering"
+      ? "engineering"
+      : status === "non_support"
+        ? "non_support"
+        : ownership === "mine"
+          ? "mine"
+          : status === "pending"
+            ? "awaiting"
+            : "all";
   const inboxLabel =
-    inboxTab === "non_support"
-      ? t.non_support
-      : inboxTab === "mine"
-        ? t.mine
-        : inboxTab === "awaiting"
-          ? t.awaitingReply
-          : t.all;
+    inboxTab === "engineering"
+      ? t.referredEngineering
+      : inboxTab === "non_support"
+        ? t.non_support
+        : inboxTab === "mine"
+          ? t.mine
+          : inboxTab === "awaiting"
+            ? t.awaitingReply
+            : t.all;
   const tabs = (
     <TicketTabs
       label={t.ticketViews}
@@ -210,6 +221,13 @@ export default function Tickets({ api, admin = false, account }) {
   return (
     <div className="space-y-5">
       {tabs}
+      <EngineeringAlerts
+        api={api}
+        onSelect={(id) => {
+          setSelected(id);
+          setRefresh((value) => value + 1);
+        }}
+      />
       <section
         id="ticket-view-panel"
         role="tabpanel"
@@ -347,10 +365,31 @@ export default function Tickets({ api, admin = false, account }) {
           label={t.inboxFilters}
           value={inboxTab}
           items={[
-            { value: "all", label: t.all },
-            { value: "awaiting", label: t.awaitingReply },
-            { value: "mine", label: t.mine },
-            { value: "non_support", label: t.non_support },
+            {
+              value: "all",
+              label: t.all,
+              count: data?.tab_counts?.all ?? null,
+            },
+            {
+              value: "awaiting",
+              label: t.awaitingReply,
+              count: data?.tab_counts?.awaiting ?? null,
+            },
+            {
+              value: "mine",
+              label: t.mine,
+              count: data?.tab_counts?.mine ?? null,
+            },
+            {
+              value: "engineering",
+              label: t.referredEngineering,
+              count: data?.tab_counts?.engineering ?? null,
+            },
+            {
+              value: "non_support",
+              label: t.non_support,
+              count: data?.tab_counts?.non_support ?? null,
+            },
           ]}
           onChange={(next) =>
             filter(
@@ -359,7 +398,11 @@ export default function Tickets({ api, admin = false, account }) {
                 : next === "awaiting"
                   ? "pending"
                   : "all",
-              next === "mine" ? "mine" : "all",
+              next === "engineering"
+                ? "engineering"
+                : next === "mine"
+                  ? "mine"
+                  : "all",
             )
           }
         />
@@ -408,7 +451,9 @@ export default function Tickets({ api, admin = false, account }) {
                           <span className="text-[10px] text-slate-400">
                             #{ticket.id}
                           </span>
-                          <Status value={ticket.status} />
+                          <Status
+                            value={ticket.waiting_status || ticket.status}
+                          />
                         </div>
                         <strong className="block truncate text-sm font-semibold">
                           {ticket.subject}
@@ -416,6 +461,15 @@ export default function Tickets({ api, admin = false, account }) {
                         <p className="mt-1 line-clamp-2 text-xs leading-5 text-slate-500">
                           {ticket.preview}
                         </p>
+                        {ticket.engineering_tickets?.[0] && (
+                          <p className="mt-2 text-xs font-medium leading-5 text-slate-700">
+                            {ticket.engineering_tickets[0].status === "resolved"
+                              ? `Resolved by ${ticket.engineering_tickets[0].resolved_by?.name || "engineering team"}`
+                              : ticket.engineering_tickets[0].assigned_to
+                                ? `Engineer: ${ticket.engineering_tickets[0].assigned_to.name}`
+                                : "Awaiting engineering assignment"}
+                          </p>
+                        )}
                         <div className="mt-3 flex min-w-0 items-center justify-between gap-2">
                           <span
                             className={`truncate rounded-full px-2 py-1 text-[11px] ${ticket.assigned_to ? "bg-sky-100/70 text-sky-800" : "bg-slate-100 text-slate-500"}`}
@@ -443,6 +497,16 @@ export default function Tickets({ api, admin = false, account }) {
                           <ReplyIdentity reply={ticket.last_reply} />
                         </p>
                       </button>
+                      {ownership === "engineering" &&
+                        ticket.engineering_tickets?.[0] && (
+                          <a
+                            className="mx-4 mb-4 inline-block text-xs font-medium text-sky-800 underline underline-offset-4 hover:text-sky-950"
+                            href={`/engineering/?engineering=${ticket.engineering_tickets[0].id}`}
+                          >
+                            Engineering ticket #
+                            {ticket.engineering_tickets[0].id}
+                          </a>
+                        )}
                     </li>
                   ))}
                 </ul>
@@ -515,6 +579,12 @@ export function Conversation({
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [draftBusy, setDraftBusy] = useState(false);
+  const [draftError, setDraftError] = useState("");
+  const [draftNote, setDraftNote] = useState("");
+  const draftAttempt = useRef(null);
+  const bodyRef = useRef(body);
+  bodyRef.current = body;
   const submission = useRef(null);
   const mounted = useRef(false);
   const actionLock = useRef(false);
@@ -569,6 +639,66 @@ export function Conversation({
       clearTimeout(timer);
     };
   }, [api, id, refresh, refreshKey]);
+  useEffect(() => {
+    const last = ticket?.messages.at(-1);
+    if (
+      !last ||
+      ticket.status !== "pending" ||
+      last.is_outbound ||
+      account?.role === "engineer" ||
+      !ticket.mailbox_active
+    )
+      return;
+    const key = `${id}:${last.id}`;
+    if (draftAttempt.current === key || bodyRef.current.trim()) return;
+    draftAttempt.current = key;
+    const controller = new AbortController();
+    let timer;
+    setDraftBusy(true);
+    setDraftError("");
+    setDraftNote("");
+    async function load() {
+      try {
+        const draft = await api.supportDraft(id, controller.signal);
+        if (controller.signal.aborted) return;
+        if (draft.generating) {
+          timer = setTimeout(load, 5000);
+          return;
+        }
+        if (
+          draft.body &&
+          draft.source_message_id === last.id &&
+          !bodyRef.current.trim()
+        ) {
+          setBody(draft.body);
+          setDraftNote(
+            "AI draft ? review and edit before sending. Nothing has been sent.",
+          );
+        }
+        setDraftBusy(false);
+      } catch {
+        if (!controller.signal.aborted) {
+          setDraftError("AI draft unavailable. Write your reply or retry.");
+          setDraftBusy(false);
+        }
+      }
+    }
+    load();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      if (draftAttempt.current === key) draftAttempt.current = null;
+      setDraftBusy(false);
+    };
+  }, [
+    api,
+    id,
+    ticket?.messages.at(-1)?.id,
+    ticket?.status,
+    account?.role,
+    ticket?.mailbox_active,
+    refresh,
+  ]);
   async function act(operation) {
     if (actionLock.current) return;
     actionLock.current = true;
@@ -660,7 +790,7 @@ export function Conversation({
                 <span className="text-xs font-medium tracking-wide text-slate-400">
                   #{ticket.id}
                 </span>
-                <Status value={ticket.status} />
+                <Status value={ticket.waiting_status || ticket.status} />
               </div>
               <a
                 className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-700 hover:underline"
@@ -796,6 +926,16 @@ export function Conversation({
                   </span>
                 )}
               </div>
+              <EngineeringLink
+                key={ticket.id}
+                ticket={ticket}
+                api={api}
+                account={account}
+                onChange={() => {
+                  setRefresh((value) => value + 1);
+                  onChange();
+                }}
+              />
             </aside>
             <div className="min-w-0 lg:col-start-1 lg:row-start-1">
               <div className="space-y-5 bg-slate-100/80 p-4 sm:p-6">
@@ -878,13 +1018,45 @@ export function Conversation({
                     {ticket.mailbox}
                   </span>
                 </div>
+                {draftBusy && (
+                  <p role="status" className="text-xs text-sky-700">
+                    Preparing a reply from the conversation?
+                  </p>
+                )}
+                {draftNote && (
+                  <p
+                    role="status"
+                    className="rounded-lg bg-sky-50 p-3 text-xs text-sky-800"
+                  >
+                    {draftNote}
+                  </p>
+                )}
+                {draftError && (
+                  <div className="text-xs text-amber-700">
+                    <span>{draftError}</span>
+                    <button
+                      type="button"
+                      className="ms-2 underline"
+                      onClick={() => {
+                        draftAttempt.current = null;
+                        setRefresh((value) => value + 1);
+                      }}
+                    >
+                      Retry draft
+                    </button>
+                  </div>
+                )}
                 <textarea
                   id="ticket-reply"
                   className="w-full rounded-xl border border-slate-200 bg-slate-50/50 p-4 text-sm leading-6 outline-none transition focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-100 disabled:opacity-50"
                   rows="5"
                   maxLength={20000}
                   required
-                  disabled={busy || !ticket.mailbox_active}
+                  disabled={
+                    busy ||
+                    account?.role === "engineer" ||
+                    !ticket.mailbox_active
+                  }
                   value={body}
                   onChange={(event) => setBody(event.target.value)}
                 />
@@ -906,7 +1078,12 @@ export function Conversation({
                   )}
                   <button
                     className="btn-primary"
-                    disabled={busy || !ticket.mailbox_active || !body.trim()}
+                    disabled={
+                      busy ||
+                      account?.role === "engineer" ||
+                      !ticket.mailbox_active ||
+                      !body.trim()
+                    }
                   >
                     <Icon name="mail" className="size-4" />
                     {busy ? t.sending : t.send}
@@ -914,7 +1091,7 @@ export function Conversation({
                   <button
                     type="button"
                     className="btn-secondary"
-                    disabled={busy}
+                    disabled={busy || account?.role === "engineer"}
                     onClick={() =>
                       act(() =>
                         api.ticketStatus(

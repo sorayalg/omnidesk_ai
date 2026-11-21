@@ -4,7 +4,7 @@ from uuid import UUID
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Count, OuterRef, Subquery
+from django.db.models import Count, OuterRef, Subquery, Prefetch, Q
 from django.db.models.functions import Substr
 from django.shortcuts import get_object_or_404, redirect
 from django.utils import timezone
@@ -15,7 +15,7 @@ from apps.accounts.permissions import HasActiveOrganization, IsOrganizationAdmin
 from apps.accounts.views import SessionAccountView
 from apps.accounts.organization_access import lock_admin_organization
 from . import gmail
-from .models import GmailMailbox, Ticket, TicketMessage, TicketResolution
+from .models import GmailMailbox, Ticket, TicketMessage, TicketResolution, EngineeringTicket
 from .services import reply
 from .access import lock_member
 from .assignment import AssignmentConflict, assign_ticket, eligible_members
@@ -24,6 +24,7 @@ from .activity import member_activity
 from .report_periods import report_events
 from .company_analytics import company_analytics
 from .sync_health import mailbox_health
+from .engineering import data as engineering_data
 from django.db.models.functions import ExtractIsoWeekDay
 
 
@@ -37,7 +38,7 @@ def member_data(member):
 def ticket_queryset():
     last = TicketMessage.objects.filter(ticket_id=OuterRef("pk"), is_outbound=True,
         delivery="sent").order_by("-occurred_at", "-pk")
-    return Ticket.objects.select_related("mailbox", "assigned_to", "non_support_by").annotate(
+    return Ticket.objects.select_related("mailbox", "assigned_to", "non_support_by").prefetch_related(Prefetch("engineering_tickets", queryset=EngineeringTicket.objects.select_related("support_ticket", "created_by", "assigned_to", "resolved_by"))).annotate(
         preview=Substr(Subquery(TicketMessage.objects.filter(ticket_id=OuterRef("pk")).order_by("-occurred_at", "-pk").values("body")[:1]), 1, 160),
         last_reply_at=Subquery(last.values("occurred_at")[:1]),
         last_reply_agent_id=Subquery(last.values("agent_id")[:1]),
@@ -47,12 +48,24 @@ def ticket_queryset():
 
 
 def ticket_data(ticket):
+    engineering = list(ticket.engineering_tickets.all())
+    waiting = ticket.status
+    if ticket.status not in ("resolved", "non_support"):
+        if any(row.status != "resolved" for row in engineering):
+            waiting = "awaiting_engineering_reply"
+        else:
+            latest = ticket.messages.filter(delivery__in=["received", "sent"]).order_by("-occurred_at", "-pk").first()
+            engineering_ready = max((row.resolved_at for row in engineering if row.resolved_at), default=None)
+            waiting = "awaiting_customer_reply" if latest and latest.is_outbound else "awaiting_support_reply"
+            if engineering_ready and (not latest or engineering_ready >= latest.occurred_at):
+                waiting = "awaiting_support_reply"
     return {"id": ticket.pk, "subject": ticket.subject, "customer_email": ticket.customer_email,
-        "customer_name": ticket.customer_name, "status": ticket.status, "mailbox": ticket.mailbox.email,
+        "customer_name": ticket.customer_name, "status": ticket.status, "waiting_status": waiting, "mailbox": ticket.mailbox.email,
         "preview": ticket.preview or "",
         "last_message_at": ticket.last_message_at, "first_replied_at": ticket.first_replied_at,
         "mailbox_active": ticket.mailbox.is_active, "gmail_thread_id": ticket.gmail_thread_id,
         "assigned_to": member_data(ticket.assigned_to), "assigned_at": ticket.assigned_at,
+        "engineering_tickets": [engineering_data(row) for row in engineering],
         "assignment_version": ticket.assignment_version,
         "non_support_by": member_data(ticket.non_support_by), "non_support_at": ticket.non_support_at,
         "last_reply": {"at": ticket.last_reply_at, "agent": {
@@ -79,9 +92,17 @@ class TicketView(SessionAccountView):
 class TicketList(TicketView):
     def get(self, request):
         tickets = Ticket.objects.filter(organization_id=request.user.organization_id)
+        tab_counts = tickets.aggregate(
+            all=Count("pk", filter=~Q(status="non_support"), distinct=True),
+            awaiting=Count("pk", filter=Q(status="pending"), distinct=True),
+            mine=Count("pk", filter=Q(assigned_to=request.user) & ~Q(status="non_support"), distinct=True),
+            engineering=Count("pk", filter=Q(engineering_tickets__isnull=False) & ~Q(status="non_support"), distinct=True),
+            non_support=Count("pk", filter=Q(status="non_support"), distinct=True))
         ownership = request.query_params.get("ownership", "all")
         if ownership == "mine":
             tickets = tickets.filter(assigned_to=request.user)
+        elif ownership == "engineering":
+            tickets = tickets.filter(engineering_tickets__isnull=False).distinct()
         elif ownership == "unassigned":
             tickets = tickets.filter(assigned_to__isnull=True)
         elif ownership != "all":
@@ -98,7 +119,7 @@ class TicketList(TicketView):
         filtered = tickets.exclude(status="non_support") if status == "all" else tickets.filter(status=status)
         rows = ticket_queryset().filter(pk__in=filtered.values("pk")).order_by("-last_message_at", "-pk")
         offset = (page - 1) * 25
-        return Response({"counts": counts, "count": sum(value for key, value in counts.items() if key != "non_support") if status == "all" else counts[status], "page": page,
+        return Response({"tab_counts": tab_counts, "counts": counts, "count": sum(value for key, value in counts.items() if key != "non_support") if status == "all" else counts[status], "page": page,
                          "results": [ticket_data(ticket) for ticket in rows[offset:offset + 25]]})
 
 
@@ -122,6 +143,9 @@ class TicketDetail(TicketView):
             raise APIValidationError("Choose pending, resolved or non-support.")
         with transaction.atomic():
             actor = lock_member(request.user)
+            if actor.role == "engineer":
+                from rest_framework.exceptions import PermissionDenied
+                raise PermissionDenied("Support staff manage customer ticket status.")
             ticket = get_object_or_404(Ticket.objects.select_for_update(), pk=pk,
                 organization_id=actor.organization_id)
             target = request.data["status"]

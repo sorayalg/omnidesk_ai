@@ -11,6 +11,12 @@ export default function TicketsPage({ api, config }) {
         <Brand config={config} />
         <SignOut api={api} config={config} onError={setError} />
       </header>
+      <nav className="flex gap-4 text-sm">
+        <a href="/tickets/">Support tickets</a>
+        <a className="text-sky-700" href="/engineering/">
+          Engineering tickets
+        </a>
+      </nav>
       <h1 className="text-3xl font-bold">{t.tickets}</h1>
       <Alert>{error}</Alert>
       {account?.can_access_workspace && (

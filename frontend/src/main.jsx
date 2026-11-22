@@ -6,6 +6,8 @@ import Login from "./pages/Login";
 import Account from "./pages/Account";
 import Dashboard from "./pages/Dashboard";
 import TicketsPage from "./pages/Tickets";
+import CalendarPage from "./pages/Calendar";
+import CalendarReminders from "./components/CalendarReminders";
 import EngineeringPage from "./pages/Engineering";
 import MemberActivity from "./pages/MemberActivity";
 import { copy } from "./messages";
@@ -39,11 +41,13 @@ const Page = {
   dashboard: Dashboard,
   tickets: TicketsPage,
   engineering: EngineeringPage,
+  calendar: CalendarPage,
   activity: MemberActivity,
 }[config.page];
 createRoot(document.getElementById("app")).render(
   <ErrorBoundary>
     <PresenceProvider api={api} config={config}>
+      <CalendarReminders api={api} config={config} />
       <Page api={api} config={config} />
     </PresenceProvider>
   </ErrorBoundary>,

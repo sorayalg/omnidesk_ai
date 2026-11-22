@@ -15,13 +15,13 @@ export default function WorkspaceSidebar({
     account?.email ||
     copy.yourAccount;
   return (
-    <aside className="flex shrink-0 flex-wrap items-center gap-4 border-b border-slate-200 bg-white px-5 py-4 lg:sticky lg:top-0 lg:h-dvh lg:w-64 lg:flex-col lg:items-stretch lg:gap-0 lg:border-e lg:border-b-0 lg:px-5 lg:py-8">
+    <aside className="flex shrink-0 flex-wrap items-center gap-4 border-b border-slate-200 bg-white px-5 py-4 lg:sticky lg:top-0 lg:h-dvh lg:w-64 lg:flex-nowrap lg:flex-col lg:items-stretch lg:overflow-y-auto lg:gap-0 lg:border-e lg:border-b-0 lg:px-5 lg:py-8">
       <Brand config={config} />
       <span className="mb-3 mt-10 hidden px-3 text-xs font-semibold tracking-widest text-slate-400 lg:block">
         {copy.workspace.toUpperCase()}
       </span>
       <nav
-        className="order-3 flex w-full gap-1 overflow-x-auto lg:order-0 lg:grid"
+        className="order-3 flex w-full gap-1 overflow-x-auto lg:order-0 lg:grid lg:shrink-0"
         aria-label={copy.workspaceNav}
       >
         {[
@@ -30,6 +30,7 @@ export default function WorkspaceSidebar({
             : []),
           ["tickets", ticketCopy.tickets, "mail"],
           ["engineering", "Engineering tickets", "grid"],
+          ["calendar", "My calendar", "grid"],
           ...(account?.role === "admin"
             ? [
                 ["team", copy.team, "mail"],
@@ -42,7 +43,9 @@ export default function WorkspaceSidebar({
             className={`nav-link ${active === id ? "nav-active" : ""}`}
             aria-current={active === id ? "page" : undefined}
             href={
-              inDashboard
+              id === "calendar"
+                ? "/calendar/"
+                : inDashboard
                 ? `#${id}`
                 : id === "tickets"
                   ? config.urls.ticketsPage
@@ -59,7 +62,7 @@ export default function WorkspaceSidebar({
           </a>
         ))}
       </nav>
-      <div className="ms-auto lg:ms-0 lg:mt-auto lg:pt-10">
+      <div className="ms-auto lg:ms-0 lg:mt-auto lg:shrink-0 lg:pt-6">
         <div className="hidden rounded-xl border border-slate-200 bg-slate-50 p-4 lg:block">
           <span className="text-sm font-semibold text-brand-700">
             {copy.betterTogether}

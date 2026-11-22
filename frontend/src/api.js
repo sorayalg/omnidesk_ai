@@ -47,6 +47,14 @@ export function createApi(urls, fetcher = (...args) => fetch(...args)) {
   }
 
   return {
+    calendarMembers: async () => (await request(`${urls.calendar}members/`)).json(),
+    calendarInvitations: async () => (await request(`${urls.calendar}invitations/`)).json(),
+    respondCalendarInvitation: async (id, status) => (await mutation(`${urls.calendar}invitations/${id}/`, { status })).json(),
+    inviteCalendarMembers: async (id, members) => (await mutation(`${urls.calendar}${id}/invite/`, { members })).json(),
+    calendarEvents: async (start, end) => (await request(`${urls.calendar}?${new URLSearchParams({ start, end })}`)).json(),
+    createCalendarEvent: async (data) => (await mutation(`${urls.calendar}`, data)).json(),
+    updateCalendarEvent: async (id, data) => (await mutation(`${urls.calendar}${id}/`, data, "PATCH")).json(),
+    deleteCalendarEvent: async (id) => { await mutation(`${urls.calendar}${id}/`, {}, "DELETE"); },
     engineeringLabels: async () =>
       (await request(`${urls.tickets}engineering/labels/`)).json(),
     createEngineeringLabel: async (data) =>

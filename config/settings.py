@@ -45,6 +45,7 @@ INSTALLED_APPS = [
     'apps.subscriptions.apps.SubscriptionsConfig',
     'apps.invitations.apps.InvitationsConfig',
     'apps.tickets.apps.TicketsConfig',
+    'apps.calendar',
 
 ]
 

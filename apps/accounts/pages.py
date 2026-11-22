@@ -24,6 +24,7 @@ def render_account_page(request, page):
         "dashboard": _("Admin dashboard | OmniDesk"),
         "tickets": _("Tickets | OmniDesk"),
         "engineering": _("Engineering | OmniDesk"),
+        "calendar": _("Calendar | OmniDesk"),
         "activity": _("Member activity | OmniDesk"),
     }
     config = {
@@ -34,6 +35,7 @@ def render_account_page(request, page):
         "urls": {
             "csrf": reverse("accounts:csrf"),
             "tickets": reverse("tickets:list"),
+            "calendar": reverse("calendar:list"),
             "ticketsPage": reverse("tickets-page"),
             "login": reverse("accounts:login"),
             "logout": reverse("accounts:logout"),
@@ -133,3 +135,14 @@ def engineering_page(request):
     if not HasActiveOrganization().has_permission(request, None):
         raise PermissionDenied
     return render_account_page(request, "engineering")
+
+
+@never_cache
+@require_GET
+def calendar_page(request):
+    if not request.user.is_authenticated:
+        return redirect("login")
+    from .permissions import HasActiveOrganization
+    if not HasActiveOrganization().has_permission(request, None):
+        raise PermissionDenied
+    return render_account_page(request, "calendar")

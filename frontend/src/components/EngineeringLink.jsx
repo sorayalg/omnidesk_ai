@@ -1,3 +1,4 @@
+import { EngineeringStatus } from "./EngineeringPlanning";
 import ReferralDialog from "./ReferralDialog";
 import { useState } from "react";
 export default function EngineeringLink({ ticket, api, account, onChange }) {
@@ -15,8 +16,11 @@ export default function EngineeringLink({ ticket, api, account, onChange }) {
             className="inline-flex font-semibold text-sky-800 underline decoration-sky-300 underline-offset-4 hover:text-sky-950 focus-visible:outline-2 focus-visible:outline-sky-600"
             href={`/engineering/?engineering=${row.id}`}
           >
-            Engineering ticket #{row.id}
+            View engineering ticket
           </a>
+          <div>
+            <EngineeringStatus value={row.status} />
+          </div>
           <p className="text-xs leading-5 text-slate-700">
             {row.status === "resolved"
               ? `Resolved by ${row.resolved_by?.name || "engineering team"}`
@@ -50,6 +54,7 @@ export default function EngineeringLink({ ticket, api, account, onChange }) {
       {open && !active && (
         <ReferralDialog
           ticket={ticket}
+          account={account}
           api={api}
           onClose={() => setOpen(false)}
           onSent={() => {

@@ -1,10 +1,34 @@
+import { useSessionDraft } from "../hooks/useSessionDraft";
+import { draftKey } from "../drafts";
 import { useEffect, useId, useRef, useState } from "react";
-import { dateText } from "./ui";
+import { dateTimeText } from "./ui";
 
-function Composer({ api, ticketId, members, comment, onSaved, onCancel }) {
-  const [body, setBody] = useState(comment?.body || ""),
-    [mentions, setMentions] = useState(comment?.mentions || []),
-    [files, setFiles] = useState([]),
+function Composer({
+  api,
+  ticketId,
+  account,
+  members,
+  comment,
+  onSaved,
+  onCancel,
+}) {
+  const [body, setBody, clearBody] = useSessionDraft(
+    draftKey(
+      account,
+      comment ? `comment-edit-${comment.id}` : "comment-new",
+      ticketId,
+    ),
+    comment?.body || "",
+  );
+  const [mentions, setMentions, clearMentions] = useSessionDraft(
+    draftKey(
+      account,
+      comment ? `mentions-edit-${comment.id}` : "mentions-new",
+      ticketId,
+    ),
+    comment?.mentions || [],
+  );
+  const [files, setFiles] = useState([]),
     [keep, setKeep] = useState(comment?.images || []);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
@@ -112,8 +136,8 @@ function Composer({ api, ticketId, members, comment, onSaved, onCancel }) {
             ...payload,
             request_id: requestId.current,
           });
-      setBody("");
-      setMentions([]);
+      clearBody();
+      clearMentions();
       setFiles([]);
       requestId.current = crypto.randomUUID();
       lastPayload.current = null;
@@ -176,7 +200,7 @@ function Composer({ api, ticketId, members, comment, onSaved, onCancel }) {
               setSuggest(false);
             }
           }}
-          placeholder="Share an update or type @ to mention a teammate?"
+          placeholder="Share an update or type @ to mention a teammate..."
           className="w-full rounded-lg border border-slate-300 bg-white p-3 text-sm leading-7 text-slate-900 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-100"
         />
         {suggest && (
@@ -329,14 +353,15 @@ function Composer({ api, ticketId, members, comment, onSaved, onCancel }) {
         </div>
       </div>
       <p className="text-[11px] leading-5 text-slate-500">
-        Internal discussion only. Mentioned teammates receive an in-app
-        notification. Images: maximum 5 MB total.
+        Text drafts are kept in this browser tab; reselect unsent images after
+        reopening. Mentioned teammates receive an in-app notification. Images:
+        maximum 5 MB total.
       </p>
     </form>
   );
 }
 
-export default function EngineeringComments({ api, ticketId }) {
+export default function EngineeringComments({ api, ticketId, account }) {
   const [comments, setComments] = useState([]),
     [members, setMembers] = useState([]),
     [older, setOlder] = useState(null),
@@ -344,6 +369,7 @@ export default function EngineeringComments({ api, ticketId }) {
     [error, setError] = useState(""),
     [loading, setLoading] = useState(true),
     [olderBusy, setOlderBusy] = useState(false);
+  const cursorInitialized = useRef(false);
   function merge(rows) {
     setComments((current) =>
       Array.from(
@@ -434,6 +460,7 @@ export default function EngineeringComments({ api, ticketId }) {
                 key={`edit-${comment.id}`}
                 api={api}
                 ticketId={ticketId}
+                account={account}
                 members={members}
                 comment={editing}
                 onCancel={() => setEditing(null)}
@@ -453,7 +480,7 @@ export default function EngineeringComments({ api, ticketId }) {
                       {comment.author.name}
                     </strong>
                     <time className="text-[11px] text-slate-500">
-                      {dateText(comment.created_at)}
+                      {dateTimeText(comment.created_at)}
                       {comment.edited_at ? " ? Edited" : ""}
                     </time>
                   </div>
@@ -518,6 +545,7 @@ export default function EngineeringComments({ api, ticketId }) {
       <Composer
         api={api}
         ticketId={ticketId}
+        account={account}
         members={members}
         onSaved={(saved) => merge([saved])}
       />

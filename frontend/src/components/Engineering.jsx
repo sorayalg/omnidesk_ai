@@ -1,12 +1,21 @@
+import EngineeringLabels, { LabelChips } from "./EngineeringLabels";
+import EngineeringCardDialog from "./EngineeringCardDialog";
+import {
+  EngineeringBoard,
+  EngineeringTeam,
+  PlanningFields,
+  Priority,
+} from "./EngineeringPlanning";
+import { draftKey, readDraft, writeDraft, clearDraft } from "../drafts";
 import EngineeringComments from "./EngineeringComments";
 import EngineeringAlerts from "./EngineeringAlerts";
 import { useEffect, useRef, useState, lazy, Suspense } from "react";
-import { Alert, dateText as timeText } from "./ui";
+import { Alert, dateTimeText as timeText } from "./ui";
 const Editor = lazy(() => import("./RichTextEditor"));
 function RichTextEditor(props) {
   return (
     <Suspense
-      fallback={<p className="p-5 text-sm text-slate-500">Loading editor?</p>}
+      fallback={<p className="p-5 text-sm text-slate-500">Loading editor...</p>}
     >
       <Editor {...props} />
     </Suspense>
@@ -14,6 +23,11 @@ function RichTextEditor(props) {
 }
 
 const states = {
+  queued: {
+    label: "Queued",
+    style: "bg-violet-50 text-violet-900 ring-violet-200",
+    dot: "bg-violet-500",
+  },
   pending: {
     label: "Pending",
     style: "bg-amber-50 text-amber-900 ring-amber-200",
@@ -42,12 +56,32 @@ function Badge({ status }) {
   );
 }
 
+function activityValue(key, value, engineers) {
+  if (value === null || value === undefined) return "Not set";
+  if (key === "assigned_to")
+    return (
+      engineers?.find((member) => member.id === value)?.name || "Team member"
+    );
+  if (key === "status") return states[value]?.label || value;
+  if (key === "priority")
+    return String(value).charAt(0).toUpperCase() + String(value).slice(1);
+  return String(value);
+}
 export default function Engineering({ api, account }) {
-  const [status, setStatus] = useState("pending"),
-    [page, setPage] = useState(1),
-    [search, setSearch] = useState(""),
+  const [search, setSearch] = useState(""),
     [query, setQuery] = useState(""),
     [mine, setMine] = useState(false);
+  const [workspaceView, setWorkspaceView] = useState("board"),
+    [assignee, setAssignee] = useState(""),
+    [unreadOnly, setUnreadOnly] = useState(false),
+    [priorityFilter, setPriorityFilter] = useState("");
+  const [detailOpen, setDetailOpen] = useState(
+    () => !!new URLSearchParams(location.search).get("engineering"),
+  );
+  const [availableLabels, setAvailableLabels] = useState([]),
+    [labelFilter, setLabelFilter] = useState("");
+  const readAttempt = useRef(null);
+  const [detailRefresh, setDetailRefresh] = useState(0);
   const [data, setData] = useState(null),
     [selected, setSelected] = useState(
       () =>
@@ -67,7 +101,6 @@ export default function Engineering({ api, account }) {
   useEffect(() => {
     const timer = setTimeout(() => {
       setQuery(search);
-      setPage(1);
     }, 300);
     return () => clearTimeout(timer);
   }, [search]);
@@ -76,13 +109,11 @@ export default function Engineering({ api, account }) {
     let timer;
     async function load() {
       try {
-        const next = await api.engineeringList(
-          status,
-          page,
-          controller.signal,
-          query,
-          mine,
-        );
+        const [next, labels] = await Promise.all([
+          api.engineeringList("all", 1, controller.signal),
+          api.engineeringLabels(),
+        ]);
+        if (!controller.signal.aborted) setAvailableLabels(labels.results);
         if (!controller.signal.aborted) setData(next);
       } catch {
         if (!controller.signal.aborted)
@@ -97,28 +128,73 @@ export default function Engineering({ api, account }) {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [api, status, page, query, mine, refresh]);
+  }, [api, refresh]);
   useEffect(() => {
-    if (!selected) {
+    if (!selected || !detailOpen) {
       setTicket(null);
       return;
     }
     const controller = new AbortController();
+    let timer;
+    let initial = true;
     setTicket(null);
+    async function load() {
+      try {
+        if (!initial && dirtyRef.current) return;
+        const value = await api.engineeringDetail(selected, controller.signal);
+        if (controller.signal.aborted || (!initial && dirtyRef.current)) return;
+        setTicket(value);
+        if (initial) {
+          const restored = readDraft(
+            draftKey(account, "engineering", selected),
+            {},
+          );
+          setDescription(restored.description || null);
+          setResult(restored.result || null);
+          initial = false;
+        }
+      } catch {
+        if (!controller.signal.aborted)
+          setError("Ticket could not be updated. Your draft is preserved.");
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(load, 30000);
+      }
+    }
+    load();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [api, selected, detailRefresh, detailOpen]);
+  useEffect(() => {
+    if (!ticket || !ticket.is_unread || !detailOpen) return;
+    const key = `${ticket.id}:${ticket.revision}`;
+    if (readAttempt.current === key) return;
+    readAttempt.current = key;
+    let alive = true;
     api
-      .engineeringDetail(selected, controller.signal)
+      .markEngineeringRead(ticket.id, ticket.revision)
       .then((value) => {
-        if (!controller.signal.aborted) {
-          setTicket(value);
-          setDescription(null);
-          setResult(null);
+        if (alive) {
+          setTicket((current) =>
+            current?.id === value.id
+              ? {
+                  ...current,
+                  is_unread: value.is_unread,
+                  read_by: value.read_by,
+                }
+              : current,
+          );
+          setRefresh((v) => v + 1);
         }
       })
       .catch(() => {
-        if (!controller.signal.aborted) setError("Ticket unavailable.");
+        readAttempt.current = null;
       });
-    return () => controller.abort();
-  }, [api, selected]);
+    return () => {
+      alive = false;
+    };
+  }, [api, ticket?.id, ticket?.revision, ticket?.is_unread, detailOpen]);
   useEffect(() => {
     function leave(event) {
       if (dirtyRef.current) {
@@ -129,11 +205,27 @@ export default function Engineering({ api, account }) {
     window.addEventListener("beforeunload", leave);
     return () => window.removeEventListener("beforeunload", leave);
   }, []);
+  function closeCard() {
+    setDetailOpen(false);
+    const url = new URL(location.href);
+    url.searchParams.delete("engineering");
+    history.replaceState(null, "", url);
+  }
   function choose(id) {
-    if (id === selected) return;
+    const url = new URL(location.href);
+    url.searchParams.set("engineering", id);
+    history.replaceState(null, "", url);
+    setDetailOpen(true);
+    if (id === selected) {
+      readAttempt.current = null;
+      setDetailRefresh((value) => value + 1);
+      return;
+    }
     if (
       dirty &&
-      !window.confirm("Discard unsaved changes and open another ticket?")
+      !window.confirm(
+        "Your unsaved text is kept in this tab. Open another ticket?",
+      )
     )
       return;
     setSelected(id);
@@ -149,15 +241,27 @@ export default function Engineering({ api, account }) {
     setError("");
     setNotice("");
     try {
-      const next = await api.updateEngineering(selected, patch);
+      const next = await api.updateEngineering(selected, {
+        ...patch,
+        expected_updated_at: ticket.updated_at,
+      });
       setTicket(next);
       if ("description_doc" in patch) setDescription(null);
       if ("result_doc" in patch || "result" in patch) setResult(null);
+      const remaining = {
+        description: "description_doc" in patch ? null : description,
+        result: "result_doc" in patch || "result" in patch ? null : result,
+      };
+      if (!remaining.description && !remaining.result)
+        clearDraft(draftKey(account, "engineering", selected));
+      else writeDraft(draftKey(account, "engineering", selected), remaining);
       setNotice("Changes saved.");
       setRefresh((v) => v + 1);
-    } catch {
+    } catch (err) {
       setError(
-        "Changes could not be saved. Claim the ticket before editing and add a result before resolving. Your edits are preserved.",
+        err.code === "engineering_conflict"
+          ? "This investigation was changed by a teammate. Your draft is preserved. Reload the ticket to review the latest version before saving."
+          : "Changes could not be saved. Claim the ticket before editing and add a result before resolving. Your edits are preserved.",
       );
     } finally {
       setBusy(false);
@@ -174,8 +278,7 @@ export default function Engineering({ api, account }) {
   const editable =
     !!ticket &&
     ticket.status !== "resolved" &&
-    (manager ||
-      (account?.role === "engineer" && ticket.assigned_to?.id === account.id));
+    (manager || ticket.assigned_to?.id === account.id);
   const resultText = result?.text ?? ticket?.result ?? "";
   return (
     <section className="space-y-5">
@@ -198,7 +301,7 @@ export default function Engineering({ api, account }) {
           Refresh queue
         </button>
       </header>
-      <Alert>{error}</Alert>
+      {!detailOpen && <Alert>{error}</Alert>}
       <EngineeringAlerts
         api={api}
         onSelectEngineering={choose}
@@ -206,494 +309,595 @@ export default function Engineering({ api, account }) {
           location.href = `/tickets/?ticket=${id}`;
         }}
       />
-      <div role="status" className="text-sm text-slate-600">
-        {notice}
-      </div>
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/80 px-4 py-3">
-          <div className="flex flex-wrap gap-1" aria-label="Engineering queues">
-            {["pending", "in_progress", "resolved", "all"].map((value) => (
-              <button
-                key={value}
-                className={`rounded-md px-3 py-2 text-sm font-medium ${status === value ? "bg-white text-sky-900 shadow-sm ring-1 ring-slate-200" : "text-slate-600 hover:bg-slate-200/60"}`}
-                aria-pressed={status === value}
-                onClick={() => {
-                  setStatus(value);
-                  setPage(1);
-                }}
-              >
-                {states[value]?.label || "All tickets"}
-                <span className="ms-2 rounded bg-slate-100 px-1.5 text-xs tabular-nums text-slate-600">
-                  {data?.counts?.[value] ?? "?"}
-                </span>
-              </button>
+      {!detailOpen && (
+        <div role="status" className="text-sm text-slate-600">
+          {notice}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3">
+        <nav aria-label="Engineering views" className="flex gap-1">
+          {[
+            ["board", "Board"],
+            ["team", "Team workload"],
+          ].map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={workspaceView === value}
+              className={`rounded-lg px-3 py-2 text-sm font-medium ${workspaceView === value ? "bg-sky-50 text-sky-900" : "text-slate-600 hover:bg-slate-50"}`}
+              onClick={() => setWorkspaceView(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+        <div
+          className={`flex flex-wrap items-center gap-3 ${workspaceView === "team" ? "hidden" : ""}`}
+        >
+          <input
+            aria-label="Search engineering tickets"
+            placeholder="Search ticket #123 or keywords..."
+            className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-sky-500 sm:w-48"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+
+          <label className="flex items-center gap-2 text-xs text-slate-600">
+            <input
+              type="checkbox"
+              checked={unreadOnly}
+              onChange={(e) => {
+                setUnreadOnly(e.target.checked);
+              }}
+            />
+            Unread only
+          </label>
+          <select
+            aria-label="Filter by member"
+            className="max-w-44 rounded border border-slate-200 bg-white p-2 text-xs"
+            value={assignee}
+            onChange={(e) => {
+              setAssignee(e.target.value);
+              setMine(false);
+            }}
+          >
+            <option value="">All members</option>
+            <option value="unassigned">Unassigned</option>
+            {data?.engineers.map((user) => (
+              <option key={user.id} value={user.id}>
+                {user.name}
+              </option>
             ))}
-          </div>
-          <label className="flex items-center gap-2 text-xs text-slate-700">
+          </select>
+          <label className="flex items-center gap-2 text-xs text-slate-600">
             <input
               type="checkbox"
               checked={mine}
-              onChange={(event) => {
-                setMine(event.target.checked);
-                setPage(1);
-              }}
+              onChange={(e) => setMine(e.target.checked)}
             />
             Assigned to me
           </label>
-        </div>
-        <div className="grid items-start lg:grid-cols-[270px_minmax(0,1fr)] xl:grid-cols-[290px_minmax(0,1fr)]">
-          <aside
-            className="min-w-0 border-b border-slate-200 lg:border-e lg:border-b-0"
-            aria-label="Engineering ticket list"
+          <select
+            aria-label="Filter by label"
+            className="max-w-40 rounded border border-slate-200 bg-white p-2 text-xs"
+            value={labelFilter}
+            onChange={(e) => setLabelFilter(e.target.value)}
           >
-            <div className="border-b border-slate-100 p-3">
-              <input
-                aria-label="Search engineering tickets"
-                placeholder="Search subject or issue?"
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-sky-500"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-              />
-            </div>
-            {!data ? (
-              <p role="status" className="p-5 text-sm text-slate-500">
-                Loading tickets?
+            <option value="">All labels</option>
+            {availableLabels.map((label) => (
+              <option key={label.id} value={label.id}>
+                {label.name}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter by priority"
+            className="rounded border border-slate-200 bg-white p-2 text-xs"
+            value={priorityFilter}
+            onChange={(e) => {
+              setPriorityFilter(e.target.value);
+            }}
+          >
+            <option value="">All priorities</option>
+            {["urgent", "high", "normal", "low"].map((value) => (
+              <option key={value}>{value}</option>
+            ))}
+          </select>
+        </div>
+      </div>
+      <EngineeringLabels
+        api={api}
+        onChanged={() => setRefresh((value) => value + 1)}
+      />
+      {workspaceView === "board" && (
+        <EngineeringBoard
+          api={api}
+          account={account}
+          filters={{
+            q: query,
+            mine: mine ? "1" : "0",
+            assignee,
+            unread: unreadOnly ? "1" : "0",
+            priority: priorityFilter,
+            label: labelFilter,
+          }}
+          refresh={refresh}
+          onOpen={choose}
+          onChanged={() => setRefresh((v) => v + 1)}
+        />
+      )}
+      {workspaceView === "team" && (
+        <EngineeringTeam
+          api={api}
+          refresh={refresh}
+          onOpen={choose}
+          onFilter={(id) => {
+            setAssignee(String(id));
+            setMine(false);
+
+            setWorkspaceView("board");
+          }}
+        />
+      )}
+      {detailOpen && selected && (
+        <EngineeringCardDialog busy={busy} onClose={closeCard}>
+          <Alert>{error}</Alert>
+          <p role="status" className="px-5 pt-3 text-xs text-slate-600">
+            {notice}
+          </p>
+          {!ticket ? (
+            <div className="grid min-h-96 place-content-center p-10 text-center">
+              <span className="mb-4 text-3xl text-slate-300">?</span>
+              <p className="font-medium text-slate-700">
+                {selected
+                  ? "Loading investigation..."
+                  : "Select an engineering ticket"}
               </p>
-            ) : (
-              <>
-                <ul className="max-h-[680px] divide-y divide-slate-100 overflow-y-auto">
-                  {data.results.map((row) => (
-                    <li key={row.id}>
-                      <button
-                        onClick={() => choose(row.id)}
-                        aria-pressed={selected === row.id}
-                        className={`w-full border-s-[3px] px-4 py-4 text-start ${selected === row.id ? "border-sky-600 bg-sky-50/70" : "border-transparent hover:bg-slate-50"}`}
-                      >
-                        <div className="mb-2 flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-medium text-slate-500">
-                            ENG-{row.id}
-                          </span>
-                          <Badge status={row.status} />
-                        </div>
-                        <strong className="line-clamp-2 block text-sm leading-6 text-slate-900">
-                          {row.subject}
-                        </strong>
-                        <p className="mt-2 text-xs text-slate-600">
-                          {row.assigned_to?.name || "Unassigned"}
-                        </p>
-                        <p className="mt-1 text-[10px] text-slate-500">
-                          Updated {timeText(row.updated_at)}
-                        </p>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-                {!data.results.length && (
-                  <div className="p-8 text-center">
-                    <p className="font-medium text-slate-700">
-                      No tickets here
-                    </p>
-                    <p className="mt-2 text-xs leading-5 text-slate-500">
-                      Try another queue or change your search.
-                    </p>
-                  </div>
-                )}
-                <footer className="flex items-center justify-between border-t border-slate-200 p-3">
-                  <button
-                    className="text-xs text-slate-700 disabled:opacity-30"
-                    disabled={page === 1}
-                    onClick={() => setPage((v) => v - 1)}
-                  >
-                    Previous
-                  </button>
-                  <span className="text-xs text-slate-500">
-                    {page} / {Math.max(1, Math.ceil(data.count / 25))}
+              <p className="mt-2 text-sm text-slate-500">
+                The issue, investigation and outcome appear here.
+              </p>
+            </div>
+          ) : (
+            <>
+              <header className="space-y-3 border-b border-slate-200 px-5 py-5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold text-slate-500">
+                    Ticket #{ticket.support_ticket_id}
                   </span>
-                  <button
-                    className="text-xs text-slate-700 disabled:opacity-30"
-                    disabled={page * 25 >= data.count}
-                    onClick={() => setPage((v) => v + 1)}
+                  <Badge status={ticket.status} />
+                  <span className="rounded border border-slate-200 px-2 py-1 text-[10px] font-medium text-slate-600">
+                    Internal
+                  </span>
+                  {dirty && (
+                    <span className="text-xs text-amber-800">
+                      Unsaved changes
+                    </span>
+                  )}
+                </div>
+                <h2 className="text-xl font-semibold leading-8 tracking-tight text-slate-900 wrap-anywhere">
+                  {ticket.subject}
+                </h2>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <a
+                    className="text-xs font-medium text-sky-800 underline underline-offset-4"
+                    href={`/tickets/?ticket=${ticket.support_ticket_id}`}
                   >
-                    Next
-                  </button>
-                </footer>
-              </>
-            )}
-          </aside>
-          <div className="min-w-0">
-            {!ticket ? (
-              <div className="grid min-h-96 place-content-center p-10 text-center">
-                <span className="mb-4 text-3xl text-slate-300">?</span>
-                <p className="font-medium text-slate-700">
-                  {selected
-                    ? "Loading investigation?"
-                    : "Select an engineering ticket"}
-                </p>
-                <p className="mt-2 text-sm text-slate-500">
-                  The issue, investigation and outcome appear here.
-                </p>
-              </div>
-            ) : (
-              <>
-                <header className="space-y-3 border-b border-slate-200 px-5 py-5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-semibold text-slate-500">
-                      ENG-{ticket.id}
-                    </span>
-                    <Badge status={ticket.status} />
-                    <span className="rounded border border-slate-200 px-2 py-1 text-[10px] font-medium text-slate-600">
-                      Internal
-                    </span>
-                    {dirty && (
-                      <span className="text-xs text-amber-800">
-                        Unsaved changes
-                      </span>
+                    Open support conversation
+                  </a>
+                  <div className="flex flex-wrap gap-2">
+                    {ticket.assigned_to?.id !== account.id && (
+                      <button
+                        disabled={busy}
+                        className="btn-secondary"
+                        onClick={() => update({ assigned_to: account.id })}
+                      >
+                        Assign to me
+                      </button>
                     )}
-                  </div>
-                  <h2 className="text-xl font-semibold leading-8 tracking-tight text-slate-900 wrap-anywhere">
-                    {ticket.subject}
-                  </h2>
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <a
-                      className="text-xs font-medium text-sky-800 underline underline-offset-4"
-                      href={`/tickets/?ticket=${ticket.support_ticket_id}`}
-                    >
-                      Open support ticket #{ticket.support_ticket_id}
-                    </a>
-                    <div className="flex flex-wrap gap-2">
-                      {account?.role === "engineer" &&
-                        !ticket.assigned_to &&
-                        ticket.status !== "resolved" && (
-                          <button
-                            disabled={busy}
-                            className="btn-secondary"
-                            onClick={() => update({ assigned_to: account.id })}
-                          >
-                            Assign to me
-                          </button>
-                        )}
-                      {editable && (
-                        <>
-                          <button
-                            className="btn-secondary"
-                            disabled={busy || !dirty}
-                            onClick={() => save()}
-                          >
-                            Save changes
-                          </button>
-                          <button
-                            className="btn-primary"
-                            disabled={busy || !resultText.trim()}
-                            onClick={() => save(true)}
-                          >
-                            Resolve and notify support
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </header>
-                <div className="grid xl:grid-cols-[minmax(0,1fr)_195px]">
-                  <div className="min-w-0">
-                    <nav
-                      aria-label="Investigation sections"
-                      className="flex flex-wrap gap-4 border-b border-slate-200 px-5"
-                    >
-                      {[
-                        ["description", "Issue description"],
-                        ["result", "Investigation result"],
-                        ["history", "History"],
-                        ["attachments", "Images & links"],
-                      ].map(([value, label]) => (
+                    {ticket.status !== "resolved" && (
+                      <>
                         <button
-                          key={value}
-                          className={`border-b-2 py-3 text-xs font-medium ${tab === value ? "border-sky-600 text-sky-900" : "border-transparent text-slate-600"}`}
-                          aria-pressed={tab === value}
-                          onClick={() => setTab(value)}
+                          type="button"
+                          className="btn-secondary"
+                          disabled={busy || ticket.status === "queued"}
+                          onClick={() => update({ status: "queued" })}
                         >
-                          {label}
+                          Send to queue
                         </button>
-                      ))}
-                    </nav>
-                    <div className="bg-slate-100/70 p-4 sm:p-5">
-                      {
-                        <div
-                          className={
-                            ["history", "attachments"].includes(tab)
-                              ? "hidden"
-                              : ""
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          disabled={
+                            busy ||
+                            (ticket.status === "in_progress" &&
+                              ticket.assigned_to?.id === account.id)
+                          }
+                          onClick={() =>
+                            update({
+                              status: "in_progress",
+                              assigned_to: account.id,
+                            })
                           }
                         >
-                          <div className="mb-3 flex items-center justify-between gap-2">
-                            <h3 className="text-xs font-semibold text-slate-700">
-                              {tab === "description"
-                                ? "Issue description"
-                                : "Investigation result"}
-                            </h3>
-                            <span className="text-[10px] text-slate-500">
-                              {editable ? "Editable document" : "Read only"}
-                            </span>
-                          </div>
-                          <div
-                            className={tab === "description" ? "" : "hidden"}
-                          >
-                            <RichTextEditor
-                              key={`${ticket.id}-description`}
-                              label="Issue description"
-                              initialDoc={ticket.description_doc}
-                              initialText={ticket.description}
-                              disabled={!editable || busy}
-                              onChange={setDescription}
-                            />
-                          </div>
-                          <div className={tab === "result" ? "" : "hidden"}>
-                            <RichTextEditor
-                              key={`${ticket.id}-result`}
-                              label="Investigation result"
-                              initialDoc={ticket.result_doc}
-                              initialText={ticket.result}
-                              disabled={!editable || busy}
-                              onChange={setResult}
-                              compact
-                            />
-                          </div>
-                          <p className="mt-3 text-[11px] leading-5 text-slate-500">
-                            {editable
-                              ? "Changes stay in this draft until you save. Internal notes are never emailed to the customer."
-                              : ticket.status === "resolved"
-                                ? "This investigation is complete."
-                                : "The assigned engineer or a manager can edit this document."}
-                          </p>
+                          Start work
+                        </button>
+                      </>
+                    )}
+                    {editable && (
+                      <>
+                        <button
+                          className="btn-secondary"
+                          disabled={busy || !dirty}
+                          onClick={() => save()}
+                        >
+                          Save changes
+                        </button>
+                        <button
+                          className="btn-primary"
+                          disabled={busy || !resultText.trim()}
+                          onClick={() => save(true)}
+                        >
+                          Resolve and notify support
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </header>
+              <div className="px-5 pb-3">
+                <LabelChips labels={ticket.labels} />
+              </div>
+              <div className="grid xl:grid-cols-[minmax(0,1fr)_195px]">
+                <div className="min-w-0">
+                  <nav
+                    aria-label="Investigation sections"
+                    className="flex flex-wrap gap-4 border-b border-slate-200 px-5"
+                  >
+                    {[
+                      ["description", "Issue description"],
+                      ["result", "Investigation result"],
+                      ["history", "History"],
+                      ["attachments", "Images & links"],
+                    ].map(([value, label]) => (
+                      <button
+                        key={value}
+                        className={`border-b-2 py-3 text-xs font-medium ${tab === value ? "border-sky-600 text-sky-900" : "border-transparent text-slate-600"}`}
+                        aria-pressed={tab === value}
+                        onClick={() => setTab(value)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </nav>
+                  <div className="bg-slate-100/70 p-4 sm:p-5">
+                    {
+                      <div
+                        className={
+                          ["history", "attachments"].includes(tab)
+                            ? "hidden"
+                            : ""
+                        }
+                      >
+                        <div className="mb-3 flex items-center justify-between gap-2">
+                          <h3 className="text-xs font-semibold text-slate-700">
+                            {tab === "description"
+                              ? "Issue description"
+                              : "Investigation result"}
+                          </h3>
+                          <span className="text-[10px] text-slate-500">
+                            {editable ? "Editable document" : "Read only"}
+                          </span>
                         </div>
-                      }
-                      {tab === "attachments" && (
-                        <section className="space-y-6 rounded-xl border border-slate-200 bg-white p-5">
-                          {["customer", "support"].map((source) => (
-                            <div key={source}>
-                              <h3 className="mb-3 text-base font-bold text-slate-900">
-                                {source === "customer"
-                                  ? "Customer screenshots"
-                                  : "Support screenshots"}
-                              </h3>
-                              <div className="grid grid-cols-2 gap-3">
-                                {ticket.screenshots
-                                  ?.filter((image) => image.source === source)
-                                  .map((image) => (
-                                    <a
-                                      key={image.id}
-                                      href={image.url}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="overflow-hidden rounded-lg border border-slate-200"
-                                    >
-                                      <img
-                                        className="h-32 w-full bg-slate-50 object-contain"
-                                        src={image.url}
-                                        alt={image.filename}
-                                      />
-                                      <span className="block truncate p-2 text-xs text-slate-600">
-                                        {image.filename}
-                                      </span>
-                                    </a>
-                                  ))}
-                              </div>
-                              {!ticket.screenshots?.some(
-                                (image) => image.source === source,
-                              ) && (
-                                <p className="text-xs text-slate-500">
-                                  No screenshots attached.
-                                </p>
-                              )}
-                            </div>
-                          ))}
-                          <div>
+                        <div className={tab === "description" ? "" : "hidden"}>
+                          <RichTextEditor
+                            key={`${ticket.id}-description-${ticket.revision}`}
+                            label="Issue description"
+                            initialDoc={
+                              description?.doc || ticket.description_doc
+                            }
+                            initialText={ticket.description}
+                            disabled={!editable || busy}
+                            onChange={(value) => {
+                              setDescription(value);
+                              writeDraft(
+                                draftKey(account, "engineering", ticket.id),
+                                { description: value, result },
+                              );
+                            }}
+                          />
+                        </div>
+                        <div className={tab === "result" ? "" : "hidden"}>
+                          <RichTextEditor
+                            key={`${ticket.id}-result-${ticket.revision}`}
+                            label="Investigation result"
+                            initialDoc={result?.doc || ticket.result_doc}
+                            initialText={ticket.result}
+                            disabled={!editable || busy}
+                            onChange={(value) => {
+                              setResult(value);
+                              writeDraft(
+                                draftKey(account, "engineering", ticket.id),
+                                { description, result: value },
+                              );
+                            }}
+                            compact
+                          />
+                        </div>
+                        <p className="mt-3 text-[11px] leading-5 text-slate-500">
+                          {editable
+                            ? "Changes stay in this draft until you save. Internal notes are never emailed to the customer."
+                            : ticket.status === "resolved"
+                              ? "This investigation is complete."
+                              : "The assigned engineer or a manager can edit this document."}
+                        </p>
+                      </div>
+                    }
+                    {tab === "attachments" && (
+                      <section className="space-y-6 rounded-xl border border-slate-200 bg-white p-5">
+                        {["customer", "support"].map((source) => (
+                          <div key={source}>
                             <h3 className="mb-3 text-base font-bold text-slate-900">
-                              Related URLs
+                              {source === "customer"
+                                ? "Customer screenshots"
+                                : "Support screenshots"}
                             </h3>
-                            {ticket.linked_urls?.length ? (
-                              <ul className="list-disc space-y-2 ps-5">
-                                {ticket.linked_urls.map((url, index) => (
-                                  <li key={index}>
-                                    <a
-                                      className="text-sm text-sky-800 underline wrap-anywhere"
-                                      href={url}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                    >
-                                      {url}
-                                    </a>
-                                  </li>
+                            <div className="grid grid-cols-2 gap-3">
+                              {ticket.screenshots
+                                ?.filter((image) => image.source === source)
+                                .map((image) => (
+                                  <a
+                                    key={image.id}
+                                    href={image.url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="overflow-hidden rounded-lg border border-slate-200"
+                                  >
+                                    <img
+                                      className="h-32 w-full bg-slate-50 object-contain"
+                                      src={image.url}
+                                      alt={image.filename}
+                                    />
+                                    <span className="block truncate p-2 text-xs text-slate-600">
+                                      {image.filename}
+                                    </span>
+                                  </a>
                                 ))}
-                              </ul>
-                            ) : (
+                            </div>
+                            {!ticket.screenshots?.some(
+                              (image) => image.source === source,
+                            ) && (
                               <p className="text-xs text-slate-500">
-                                No URLs added.
+                                No screenshots attached.
                               </p>
                             )}
                           </div>
-                        </section>
-                      )}
-                      {tab === "history" && (
-                        <section className="space-y-4 rounded-lg border border-slate-200 bg-white p-5">
-                          <h3 className="text-sm font-semibold text-slate-800">
-                            Investigation history
+                        ))}
+                        <div>
+                          <h3 className="mb-3 text-base font-bold text-slate-900">
+                            Related URLs
                           </h3>
-                          <p className="text-xs leading-6 text-slate-600">
-                            Referred by {ticket.created_by?.name}
-                            <br />
-                            {timeText(ticket.created_at)}
-                          </p>
-                          {ticket.updates?.map((item) => (
-                            <article
-                              key={item.id}
-                              className="border-t border-slate-100 pt-4"
-                            >
-                              <p className="mb-2 text-xs font-medium text-slate-600">
-                                {item.author?.name} ?{" "}
-                                {timeText(item.created_at)}
-                              </p>
-                              <p className="whitespace-pre-wrap text-sm leading-7 text-slate-800 wrap-anywhere">
-                                {item.body}
-                              </p>
-                            </article>
-                          ))}
-                          {ticket.resolved_by && (
-                            <p className="border-t border-slate-100 pt-4 text-xs leading-6 text-slate-600">
-                              Resolved by {ticket.resolved_by.name}
-                              <br />
-                              {timeText(ticket.resolved_at)}
+                          {ticket.linked_urls?.length ? (
+                            <ul className="list-disc space-y-2 ps-5">
+                              {ticket.linked_urls.map((url, index) => (
+                                <li key={index}>
+                                  <a
+                                    className="text-sm text-sky-800 underline wrap-anywhere"
+                                    href={url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                  >
+                                    {url}
+                                  </a>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <p className="text-xs text-slate-500">
+                              No URLs added.
                             </p>
                           )}
-                        </section>
-                      )}
-                    </div>
-                  </div>
-                  <aside
-                    aria-label="Investigation details"
-                    className="space-y-5 border-t border-slate-200 bg-white p-4 xl:border-s xl:border-t-0"
-                  >
-                    <section className="space-y-3 border-b border-slate-100 pb-4">
-                      <h3 className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                        Customer details
-                      </h3>
-                      <dl className="space-y-3 text-xs">
-                        <div>
-                          <dt className="text-slate-500">Company</dt>
-                          <dd className="mt-1 font-medium text-slate-900 wrap-anywhere">
-                            {ticket.customer?.company || "Not provided"}
-                          </dd>
                         </div>
-                        <div>
-                          <dt className="text-slate-500">Customer</dt>
-                          <dd className="mt-1 font-medium text-slate-900 wrap-anywhere">
-                            {ticket.customer?.name || "Not provided"}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-slate-500">Email</dt>
-                          <dd className="mt-1 text-slate-700 wrap-anywhere">
-                            {ticket.customer?.email}
-                          </dd>
-                        </div>
-                      </dl>
-                    </section>
-                    <div>
-                      <h3 className="mb-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                        Ownership
-                      </h3>
-                      <p className="text-xs text-slate-500">
-                        Assigned engineer
-                      </p>
-                      <p className="mt-1 text-sm font-medium text-slate-900">
-                        {ticket.assigned_to?.name || "Unassigned"}
-                      </p>
-                      {manager && ticket.status !== "resolved" && (
-                        <label className="mt-3 block text-xs text-slate-600">
-                          Assign engineer
-                          <select
-                            aria-label="Assign engineer"
-                            className="mt-1 w-full rounded border border-slate-200 bg-white p-2 text-xs"
-                            value={ticket.assigned_to?.id || ""}
-                            disabled={busy}
-                            onChange={(event) =>
-                              update({
-                                assigned_to: event.target.value
-                                  ? Number(event.target.value)
-                                  : null,
-                              })
-                            }
+                      </section>
+                    )}
+                    {tab === "history" && (
+                      <section className="space-y-4 rounded-lg border border-slate-200 bg-white p-5">
+                        <h3 className="text-sm font-semibold text-slate-800">
+                          Investigation history
+                        </h3>
+                        <p className="text-xs leading-6 text-slate-600">
+                          Referred by {ticket.created_by?.name}
+                          <br />
+                          {timeText(ticket.created_at)}
+                        </p>
+                        {ticket.activity?.map((event) => (
+                          <article
+                            key={event.id}
+                            className="border-t border-slate-100 pt-3 text-xs leading-6 text-slate-600"
                           >
-                            <option value="">Unassigned</option>
-                            {data?.engineers.map((user) => (
-                              <option key={user.id} value={user.id}>
-                                {user.name}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      )}
-                    </div>
-                    <div className="border-t border-slate-100 pt-4">
-                      <h3 className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                        Status
-                      </h3>
-                      {editable ? (
+                            <strong>{event.actor?.name}</strong> ?{" "}
+                            {timeText(event.at)}
+                            <p>
+                              {{
+                                updated: "Updated ticket",
+                                comment_added: "Added a comment",
+                                comment_edited: "Edited a comment",
+                                customer_information:
+                                  "Added customer information",
+                              }[event.kind] || "Updated investigation"}
+                            </p>
+                            {Object.entries(event.changes || {})
+                              .filter(
+                                ([, value]) =>
+                                  value && typeof value === "object",
+                              )
+                              .map(([key, value]) => (
+                                <p key={key}>
+                                  {{
+                                    status: "Status",
+                                    assigned_to: "Engineer",
+                                    priority: "Priority",
+                                    due_date: "Due date",
+                                    queue_position: "Queue position",
+                                    label: "Label",
+                                    label_color: "Label color",
+                                  }[key] || "Changed"}
+                                  :{" "}
+                                  {activityValue(
+                                    key,
+                                    value.from,
+                                    data?.engineers,
+                                  )}{" "}
+                                  ?{" "}
+                                  {activityValue(
+                                    key,
+                                    value.to,
+                                    data?.engineers,
+                                  )}
+                                </p>
+                              ))}
+                          </article>
+                        ))}
+                        {ticket.updates?.map((item) => (
+                          <article
+                            key={item.id}
+                            className="border-t border-slate-100 pt-4"
+                          >
+                            <p className="mb-2 text-xs font-medium text-slate-600">
+                              {item.author?.name} ? {timeText(item.created_at)}
+                            </p>
+                            <p className="whitespace-pre-wrap text-sm leading-7 text-slate-800 wrap-anywhere">
+                              {item.body}
+                            </p>
+                          </article>
+                        ))}
+                        {ticket.resolved_by && (
+                          <p className="border-t border-slate-100 pt-4 text-xs leading-6 text-slate-600">
+                            Resolved by {ticket.resolved_by.name}
+                            <br />
+                            {timeText(ticket.resolved_at)}
+                          </p>
+                        )}
+                      </section>
+                    )}
+                  </div>
+                </div>
+                <aside
+                  aria-label="Investigation details"
+                  className="space-y-5 border-t border-slate-200 bg-white p-4 xl:border-s xl:border-t-0"
+                >
+                  <section className="space-y-3 border-b border-slate-100 pb-4">
+                    <h3 className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      Customer details
+                    </h3>
+                    <dl className="space-y-3 text-xs">
+                      <div>
+                        <dt className="text-slate-500">Company</dt>
+                        <dd className="mt-1 font-medium text-slate-900 wrap-anywhere">
+                          {ticket.customer?.company || "Not provided"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-slate-500">Customer</dt>
+                        <dd className="mt-1 font-medium text-slate-900 wrap-anywhere">
+                          {ticket.customer?.name || "Not provided"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-slate-500">Email</dt>
+                        <dd className="mt-1 text-slate-700 wrap-anywhere">
+                          {ticket.customer?.email}
+                        </dd>
+                      </div>
+                    </dl>
+                  </section>
+                  <div>
+                    <h3 className="mb-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      Ownership
+                    </h3>
+                    <p className="text-xs text-slate-500">Assigned to</p>
+                    <p className="mt-1 text-sm font-medium text-slate-900">
+                      {ticket.assigned_to?.name || "Unassigned"}
+                    </p>
+                    {manager && ticket.status !== "resolved" && (
+                      <label className="mt-3 block text-xs text-slate-600">
+                        Assign member
                         <select
-                          aria-label="Investigation status"
-                          className="w-full rounded border border-slate-200 bg-white p-2 text-xs"
-                          value={ticket.status}
+                          aria-label="Assign member"
+                          className="mt-1 w-full rounded border border-slate-200 bg-white p-2 text-xs"
+                          value={ticket.assigned_to?.id || ""}
                           disabled={busy}
                           onChange={(event) =>
-                            update({ status: event.target.value })
+                            update({
+                              assigned_to: event.target.value
+                                ? Number(event.target.value)
+                                : null,
+                            })
                           }
                         >
-                          <option value="pending">Pending</option>
-                          <option value="in_progress">In progress</option>
+                          <option value="">Unassigned</option>
+                          {data?.engineers.map((user) => (
+                            <option key={user.id} value={user.id}>
+                              {user.name}
+                            </option>
+                          ))}
                         </select>
-                      ) : (
-                        <Badge status={ticket.status} />
-                      )}
+                      </label>
+                    )}
+                  </div>
+                  <EngineeringLabels
+                    api={api}
+                    ticket={ticket}
+                    onChanged={() => {
+                      setRefresh((value) => value + 1);
+                      setDetailRefresh((value) => value + 1);
+                    }}
+                  />
+                  <PlanningFields
+                    ticket={ticket}
+                    account={account}
+                    busy={busy}
+                    onUpdate={update}
+                  />
+                  <dl className="space-y-4 border-t border-slate-100 pt-4 text-xs">
+                    <div>
+                      <dt className="text-slate-500">Referred by</dt>
+                      <dd className="mt-1 font-medium text-slate-800">
+                        {ticket.created_by?.name}
+                      </dd>
                     </div>
-                    <dl className="space-y-4 border-t border-slate-100 pt-4 text-xs">
+                    <div>
+                      <dt className="text-slate-500">Created</dt>
+                      <dd className="mt-1 leading-5 text-slate-700">
+                        {timeText(ticket.created_at)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-500">Last saved</dt>
+                      <dd className="mt-1 leading-5 text-slate-700">
+                        {timeText(ticket.updated_at)}
+                      </dd>
+                    </div>
+                    {ticket.resolved_by && (
                       <div>
-                        <dt className="text-slate-500">Referred by</dt>
+                        <dt className="text-slate-500">Resolved by</dt>
                         <dd className="mt-1 font-medium text-slate-800">
-                          {ticket.created_by?.name}
+                          {ticket.resolved_by.name}
                         </dd>
                       </div>
-                      <div>
-                        <dt className="text-slate-500">Created</dt>
-                        <dd className="mt-1 leading-5 text-slate-700">
-                          {timeText(ticket.created_at)}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-slate-500">Last saved</dt>
-                        <dd className="mt-1 leading-5 text-slate-700">
-                          {timeText(ticket.updated_at)}
-                        </dd>
-                      </div>
-                      {ticket.resolved_by && (
-                        <div>
-                          <dt className="text-slate-500">Resolved by</dt>
-                          <dd className="mt-1 font-medium text-slate-800">
-                            {ticket.resolved_by.name}
-                          </dd>
-                        </div>
-                      )}
-                    </dl>
-                  </aside>
-                </div>
-                <EngineeringComments
-                  key={ticket.id}
-                  api={api}
-                  ticketId={ticket.id}
-                />
-              </>
-            )}
-          </div>
-        </div>
-      </div>
+                    )}
+                  </dl>
+                </aside>
+              </div>
+              <EngineeringComments
+                key={ticket.id}
+                api={api}
+                account={account}
+                ticketId={ticket.id}
+              />
+            </>
+          )}
+        </EngineeringCardDialog>
+      )}
     </section>
   );
 }

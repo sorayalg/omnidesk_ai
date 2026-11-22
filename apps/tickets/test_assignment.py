@@ -40,12 +40,21 @@ class TicketAssignmentTests(AssignmentSetup, TestCase):
             status="resolved", assigned_to=self.second, last_message_at=timezone.now())
         self.client.force_login(self.agent)
         all_rows = self.client.get(reverse("tickets:list"), {"status": "all"}).data
-        self.assertEqual(all_rows["count"], 3)
-        self.assertEqual({row["id"] for row in all_rows["results"]}, {self.ticket.pk, replied.pk, resolved.pk})
+        self.assertEqual(all_rows["count"], 2)
+        self.assertEqual({row["id"] for row in all_rows["results"]}, {self.ticket.pk, replied.pk})
         awaiting = self.client.get(reverse("tickets:list"), {"status": "pending"}).data
         self.assertEqual([row["id"] for row in awaiting["results"]], [self.ticket.pk])
         mine = self.client.get(reverse("tickets:list"), {"status": "all", "ownership": "mine"}).data
         self.assertEqual([row["id"] for row in mine["results"]], [replied.pk])
+        self.assertEqual(all_rows["tab_counts"]["all"],2)
+        closed=self.client.get(reverse("tickets:list"),{"status":"resolved"}).data
+        self.assertEqual([row["id"] for row in closed["results"]],[resolved.pk])
+        self.assertEqual(all_rows["tab_counts"]["resolved"],1)
+        Ticket.objects.filter(pk=resolved.pk).update(status="pending")
+        reopened=self.client.get(reverse("tickets:list"),{"status":"all"}).data
+        self.assertEqual(reopened["count"],3)
+        self.assertEqual(reopened["tab_counts"]["resolved"],0)
+
 
     def test_admin_and_manager_can_assign_and_unassign(self):
         for role in ("admin", "manager"):

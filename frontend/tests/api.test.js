@@ -260,3 +260,20 @@ test("member conflict codes are available without exposing raw error details", a
       !error.message.includes("private"),
   );
 });
+
+test("manual inbox refresh syncs email through a CSRF protected POST", async () => {
+  const calls = [];
+  const api = createApi(urls, async (url, options) => {
+    calls.push({ url, ...options });
+    return Response.json(
+      url === urls.csrf
+        ? { csrf_token: "refresh-token" }
+        : { results: [], has_errors: false },
+    );
+  });
+  await api.refreshInbox();
+  assert.equal(calls[1].url, "/api/tickets/refresh/");
+  assert.equal(calls[1].method, "POST");
+  assert.equal(calls[1].headers["X-CSRFToken"], "refresh-token");
+  assert.deepEqual(JSON.parse(calls[1].body), {});
+});

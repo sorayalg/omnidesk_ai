@@ -1,11 +1,12 @@
+import re
 import secrets
 import time
 from uuid import UUID
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Count, OuterRef, Subquery, Prefetch, Q
-from django.db.models.functions import Substr
+from django.db.models import Count, OuterRef, Subquery, Prefetch, Q, Value, IntegerField, BooleanField, Case, When, F
+from django.db.models.functions import Substr, Coalesce
 from django.shortcuts import get_object_or_404, redirect
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError as APIValidationError
@@ -15,7 +16,7 @@ from apps.accounts.permissions import HasActiveOrganization, IsOrganizationAdmin
 from apps.accounts.views import SessionAccountView
 from apps.accounts.organization_access import lock_admin_organization
 from . import gmail
-from .models import GmailMailbox, Ticket, TicketMessage, TicketResolution, EngineeringTicket
+from .models import GmailMailbox, Ticket, TicketMessage, TicketResolution, EngineeringTicket, SupportReadReceipt
 from .services import reply
 from .access import lock_member
 from .assignment import AssignmentConflict, assign_ticket, eligible_members
@@ -25,6 +26,7 @@ from .report_periods import report_events
 from .company_analytics import company_analytics
 from .sync_health import mailbox_health
 from .engineering import data as engineering_data
+from .workflow import with_workflow, WAITING
 from django.db.models.functions import ExtractIsoWeekDay
 
 
@@ -35,10 +37,16 @@ def member_data(member):
             "email": member.email, "is_active": member.is_active and member.email_verified_at is not None}
 
 
-def ticket_queryset():
+def ticket_queryset(user=None):
     last = TicketMessage.objects.filter(ticket_id=OuterRef("pk"), is_outbound=True,
         delivery="sent").order_by("-occurred_at", "-pk")
-    return Ticket.objects.select_related("mailbox", "assigned_to", "non_support_by").prefetch_related(Prefetch("engineering_tickets", queryset=EngineeringTicket.objects.select_related("support_ticket", "created_by", "assigned_to", "resolved_by"))).annotate(
+    query = with_workflow(Ticket.objects.all())
+    if user:
+        receipts = SupportReadReceipt.objects.filter(ticket_id=OuterRef("pk"), user=user)
+        query = query.annotate(latest_message_id=Subquery(TicketMessage.objects.filter(ticket_id=OuterRef("pk")).order_by("-pk").values("pk")[:1]),
+            last_read_message_id=Coalesce(Subquery(receipts.values("message_id")[:1]), Value(0), output_field=IntegerField())).annotate(
+            is_unread=Case(When(latest_message_id__gt=F("last_read_message_id"),then=Value(True)),default=Value(False),output_field=BooleanField()))
+    return query.select_related("mailbox", "assigned_to", "non_support_by").prefetch_related(Prefetch("engineering_tickets", queryset=EngineeringTicket.objects.select_related("support_ticket__organization", "created_by", "assigned_to", "resolved_by").prefetch_related("read_receipts__user", "labels"))).annotate(
         preview=Substr(Subquery(TicketMessage.objects.filter(ticket_id=OuterRef("pk")).order_by("-occurred_at", "-pk").values("body")[:1]), 1, 160),
         last_reply_at=Subquery(last.values("occurred_at")[:1]),
         last_reply_agent_id=Subquery(last.values("agent_id")[:1]),
@@ -49,23 +57,14 @@ def ticket_queryset():
 
 def ticket_data(ticket):
     engineering = list(ticket.engineering_tickets.all())
-    waiting = ticket.status
-    if ticket.status not in ("resolved", "non_support"):
-        if any(row.status != "resolved" for row in engineering):
-            waiting = "awaiting_engineering_reply"
-        else:
-            latest = ticket.messages.filter(delivery__in=["received", "sent"]).order_by("-occurred_at", "-pk").first()
-            engineering_ready = max((row.resolved_at for row in engineering if row.resolved_at), default=None)
-            waiting = "awaiting_customer_reply" if latest and latest.is_outbound else "awaiting_support_reply"
-            if engineering_ready and (not latest or engineering_ready >= latest.occurred_at):
-                waiting = "awaiting_support_reply"
+    waiting = ticket.waiting_status
     return {"id": ticket.pk, "subject": ticket.subject, "customer_email": ticket.customer_email,
         "customer_company": ticket.customer_company, "customer_name": ticket.customer_name, "status": ticket.status, "waiting_status": waiting, "mailbox": ticket.mailbox.email,
-        "preview": ticket.preview or "",
+        "preview": ticket.preview or "", "is_unread": getattr(ticket,"is_unread",False), "latest_message_id": getattr(ticket,"latest_message_id",None),
         "last_message_at": ticket.last_message_at, "first_replied_at": ticket.first_replied_at,
         "mailbox_active": ticket.mailbox.is_active, "gmail_thread_id": ticket.gmail_thread_id,
         "assigned_to": member_data(ticket.assigned_to), "assigned_at": ticket.assigned_at,
-        "engineering_tickets": [engineering_data(row) for row in engineering],
+        "engineering_tickets": [engineering_data(row, detail=False) for row in engineering],
         "assignment_version": ticket.assignment_version,
         "non_support_by": member_data(ticket.non_support_by), "non_support_at": ticket.non_support_at,
         "last_reply": {"at": ticket.last_reply_at, "agent": {
@@ -85,41 +84,60 @@ class TicketView(SessionAccountView):
     permission_classes = [HasActiveOrganization]
 
     def get_ticket(self, request, pk):
-        return get_object_or_404(ticket_queryset(), pk=pk,
+        return get_object_or_404(ticket_queryset(request.user), pk=pk,
                                  organization_id=request.user.organization_id)
 
 
 class TicketList(TicketView):
     def get(self, request):
-        tickets = Ticket.objects.filter(organization_id=request.user.organization_id)
+        tickets = with_workflow(Ticket.objects.filter(organization_id=request.user.organization_id))
         tab_counts = tickets.aggregate(
-            all=Count("pk", filter=~Q(status="non_support"), distinct=True),
-            awaiting=Count("pk", filter=Q(status="pending"), distinct=True),
-            mine=Count("pk", filter=Q(assigned_to=request.user) & ~Q(status="non_support"), distinct=True),
-            engineering=Count("pk", filter=Q(engineering_tickets__isnull=False) & ~Q(status="non_support"), distinct=True),
+            all=Count("pk", filter=~Q(status__in=["non_support", "resolved"]), distinct=True),
+            awaiting=Count("pk", filter=Q(waiting_status="awaiting_support_reply"), distinct=True),
+            awaiting_customer_reply=Count("pk", filter=Q(waiting_status="awaiting_customer_reply"), distinct=True),
+            awaiting_engineering_reply=Count("pk", filter=Q(waiting_status="awaiting_engineering_reply"), distinct=True),
+            mine=Count("pk", filter=Q(assigned_to=request.user) & ~Q(status__in=["non_support", "resolved"]), distinct=True),
+            engineering=Count("pk", filter=Q(engineering_tickets__isnull=False) & ~Q(status__in=["non_support", "resolved"]), distinct=True),
+            engineering_resolved=Count("pk", filter=Q(engineering_tickets__status="resolved") & ~Q(status__in=["non_support", "resolved"]), distinct=True),
+            resolved=Count("pk", filter=Q(status="resolved"), distinct=True),
             non_support=Count("pk", filter=Q(status="non_support"), distinct=True))
         ownership = request.query_params.get("ownership", "all")
         if ownership == "mine":
             tickets = tickets.filter(assigned_to=request.user)
         elif ownership == "engineering":
             tickets = tickets.filter(engineering_tickets__isnull=False).distinct()
+        elif ownership == "engineering_resolved":
+            tickets = tickets.filter(engineering_tickets__status="resolved").exclude(status__in=["resolved", "non_support"]).distinct()
         elif ownership == "unassigned":
             tickets = tickets.filter(assigned_to__isnull=True)
         elif ownership != "all":
             raise APIValidationError("Invalid ownership filter.")
+        search = request.query_params.get("q", "").strip()[:200]
+        if search:
+            match = re.fullmatch(r"(?:ticket\s*)?#?(\d+)", search, re.IGNORECASE)
+            if match:
+                number = int(match.group(1))
+                tickets = tickets.filter(pk=number) if number <= 9223372036854775807 else tickets.none()
+            else:
+                tickets = tickets.filter(Q(subject__icontains=search) | Q(customer_name__icontains=search) |
+                    Q(customer_company__icontains=search) | Q(customer_email__icontains=search) |
+                    Q(messages__body__icontains=search)).distinct()
+        unread = ticket_queryset(request.user).filter(organization_id=request.user.organization_id, is_unread=True)
+        unread_count = unread.exclude(status__in=["resolved", "non_support"]).count()
+        if request.query_params.get("unread") == "1": tickets = tickets.filter(pk__in=unread.values("pk"))
         counts = {key: 0 for key in Ticket.Status.values}
-        counts.update({row["status"]: row["total"] for row in tickets.values("status").annotate(total=Count("pk"))})
+        counts.update({row["status"]: row["total"] for row in tickets.values("status").annotate(total=Count("pk", distinct=True))})
         status = request.query_params.get("status", "pending")
-        if status not in ["all", *Ticket.Status.values]:
+        if status not in ["all", *Ticket.Status.values, *WAITING]:
             raise APIValidationError("Invalid status.")
         try:
             page = max(1, int(request.query_params.get("page", 1)))
         except ValueError:
             raise APIValidationError("Invalid page.")
-        filtered = tickets.exclude(status="non_support") if status == "all" else tickets.filter(status=status)
-        rows = ticket_queryset().filter(pk__in=filtered.values("pk")).order_by("-last_message_at", "-pk")
+        filtered = tickets.exclude(status__in=["non_support", "resolved"]) if status == "all" else tickets.filter(waiting_status=status) if status in WAITING else tickets.filter(status=status)
+        rows = ticket_queryset(request.user).filter(pk__in=filtered.values("pk")).order_by("-last_message_at", "-pk")
         offset = (page - 1) * 25
-        return Response({"tab_counts": tab_counts, "counts": counts, "count": sum(value for key, value in counts.items() if key != "non_support") if status == "all" else counts[status], "page": page,
+        return Response({"unread_count": unread_count, "tab_counts": tab_counts, "counts": counts, "count": filtered.count(), "page": page,
                          "results": [ticket_data(ticket) for ticket in rows[offset:offset + 25]]})
 
 
@@ -208,7 +226,7 @@ class MemberActivity(TicketView):
         elif kind == 'resolved_week':
             rows = rows.filter(pk__in=resolutions.filter(resolved_by=member).values('ticket_id'))
         elif kind == 'pending':
-            rows = rows.filter(assigned_to=member, status='pending')
+            rows = rows.filter(assigned_to=member, waiting_status='awaiting_support_reply')
         elif kind == 'assigned_open':
             rows = rows.filter(assigned_to=member).exclude(status__in=['resolved', 'non_support'])
         else:
@@ -340,3 +358,30 @@ class MailboxDisconnect(SessionAccountView):
             mailbox.connection_version += 1
             mailbox.save(update_fields=["is_active", "encrypted_credentials", "connection_version"])
         return Response(status=204)
+
+
+from rest_framework.throttling import SimpleRateThrottle
+
+
+class InboxRefreshThrottle(SimpleRateThrottle):
+    scope = "inbox_refresh"
+    rate = "2/min"
+
+    def get_cache_key(self, request, view):
+        return self.cache_format % {"scope": self.scope, "ident": request.user.organization_id}
+
+
+class InboxRefresh(TicketView):
+    throttle_classes = [InboxRefreshThrottle]
+
+    def post(self, request):
+        from .sync_health import run_sync
+        if request.data:
+            raise APIValidationError("No request fields are accepted.")
+        mailboxes = list(GmailMailbox.objects.filter(organization_id=request.user.organization_id, is_active=True))
+        results = []
+        for mailbox in mailboxes:
+            result = run_sync(mailbox.pk, force=True)
+            mailbox.refresh_from_db()
+            results.append({"id": mailbox.pk, "health": mailbox_health(mailbox), "success": result == "ok"})
+        return Response({"results": results, "has_errors": any(not item["success"] for item in results)})

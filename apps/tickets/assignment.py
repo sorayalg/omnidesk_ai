@@ -15,12 +15,14 @@ class AssignmentConflict(Exception):
 def eligible_members(organization_id):
     return CustomUser.objects.filter(organization_id=organization_id, is_active=True,
         email_verified_at__isnull=False, is_staff=False, is_superuser=False,
-        account_type=CustomUser.AccountType.ORGANIZATION, role__in=CustomUser.Role.values)
+        account_type=CustomUser.AccountType.ORGANIZATION, role__in=[CustomUser.Role.ADMIN, CustomUser.Role.MANAGER, CustomUser.Role.AGENT])
 
 
 @transaction.atomic
 def assign_ticket(actor, ticket_id, target_id, expected_version):
     actor = lock_member(actor)
+    if actor.role == CustomUser.Role.ENGINEER:
+        raise PermissionDenied("Support staff manage support assignments.")
     ticket = Ticket.objects.select_for_update().filter(pk=ticket_id, organization_id=actor.organization_id).first()
     if ticket is None:
         raise Http404

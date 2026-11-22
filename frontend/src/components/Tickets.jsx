@@ -1,3 +1,7 @@
+import { EngineeringStatus } from "./EngineeringPlanning";
+import { useSessionDraft } from "../hooks/useSessionDraft";
+import { draftKey } from "../drafts";
+import { LabelChips } from "./EngineeringLabels";
 import EngineeringLink from "./EngineeringLink";
 import EngineeringAlerts from "./EngineeringAlerts";
 import { useEffect, useRef, useState } from "react";
@@ -24,8 +28,22 @@ function timeText(value) {
     minute: "2-digit",
   }).format(new Date(value));
 }
+function inboxTime(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  const now = new Date();
+  if (date.toDateString() === now.toDateString())
+    return new Intl.DateTimeFormat(undefined, {
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(date);
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+  }).format(date);
+}
 function Avatar({ name, support = false, small = false }) {
-  const initials = (name || "?")
+  const initials = (name || "...")
     .trim()
     .split(/\s+/)
     .slice(0, 2)
@@ -66,6 +84,18 @@ export default function Tickets({ api, admin = false, account }) {
   const [status, setStatus] = useState("all");
   const [ownership, setOwnership] = useState("all");
   const [page, setPage] = useState(1);
+  const [search, setSearch] = useState("");
+  const [query, setQuery] = useState("");
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (search.trim() === query) return;
+      setQuery(search.trim());
+      setPage(1);
+      setData(null);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search, query]);
   const [selected, setSelected] = useState(
     () => Number(new URLSearchParams(location.search).get("ticket")) || null,
   );
@@ -75,6 +105,9 @@ export default function Tickets({ api, admin = false, account }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [syncing, setSyncing] = useState(false);
+  const [refreshNotice, setRefreshNotice] = useState("");
+  const syncLock = useRef(false);
   const [notice] = useState(() => {
     const result = new URLSearchParams(location.search).get("gmail");
     return result === "connected"
@@ -97,7 +130,14 @@ export default function Tickets({ api, admin = false, account }) {
     async function load() {
       try {
         const [tickets, boxes, people] = await Promise.all([
-          api.tickets(status, page, controller.signal, ownership),
+          api.tickets(
+            status,
+            page,
+            controller.signal,
+            ownership,
+            query,
+            unreadOnly,
+          ),
           api.mailboxes(controller.signal),
           api.ticketAssignees(controller.signal),
         ]);
@@ -126,7 +166,16 @@ export default function Tickets({ api, admin = false, account }) {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [api, status, ownership, page, refresh, view]);
+  }, [api, status, ownership, page, refresh, view, query, unreadOnly]);
+  useEffect(() => {
+    if (
+      ownership === "engineering_resolved" &&
+      data?.page === page &&
+      selected &&
+      !data.results.some((row) => row.id === selected)
+    )
+      setSelected(null);
+  }, [data, ownership, page, selected]);
   function filter(nextStatus, nextOwnership) {
     if (nextStatus === status && nextOwnership === ownership && page === 1)
       return;
@@ -135,6 +184,31 @@ export default function Tickets({ api, admin = false, account }) {
     setPage(1);
     setSelected(null);
     setData(null);
+  }
+  async function refreshInbox() {
+    if (syncLock.current) return;
+    syncLock.current = true;
+    setSyncing(true);
+    setRefreshNotice("");
+    setError("");
+    try {
+      const result = await api.refreshInbox();
+      setRefreshNotice(
+        result.has_errors
+          ? t.inboxRefreshPartial
+          : !result.results.length
+            ? t.inboxNoMailbox
+            : t.inboxRefreshed,
+      );
+    } catch (err) {
+      setError(
+        err.status === 429 ? t.inboxRefreshLimited : t.inboxRefreshFailed,
+      );
+    } finally {
+      setRefresh((value) => value + 1);
+      setSyncing(false);
+      syncLock.current = false;
+    }
   }
   async function connect() {
     if (busy) return;
@@ -168,25 +242,33 @@ export default function Tickets({ api, admin = false, account }) {
   }
   const loaded = data && data.page === page;
   const inboxTab =
-    ownership === "engineering"
-      ? "engineering"
-      : status === "non_support"
-        ? "non_support"
-        : ownership === "mine"
-          ? "mine"
-          : status === "pending"
-            ? "awaiting"
-            : "all";
+    ownership === "engineering_resolved"
+      ? "engineering_resolved"
+      : ownership === "engineering"
+        ? "engineering"
+        : status === "resolved"
+          ? "resolved"
+          : status === "non_support"
+            ? "non_support"
+            : ownership === "mine"
+              ? "mine"
+              : status === "awaiting_support_reply"
+                ? "awaiting"
+                : "all";
   const inboxLabel =
-    inboxTab === "engineering"
-      ? t.referredEngineering
-      : inboxTab === "non_support"
-        ? t.non_support
-        : inboxTab === "mine"
-          ? t.mine
-          : inboxTab === "awaiting"
-            ? t.awaitingReply
-            : t.all;
+    inboxTab === "engineering_resolved"
+      ? "Resolved by engineering"
+      : inboxTab === "engineering"
+        ? t.referredEngineering
+        : inboxTab === "resolved"
+          ? t.resolved
+          : inboxTab === "non_support"
+            ? t.non_support
+            : inboxTab === "mine"
+              ? t.mine
+              : inboxTab === "awaiting"
+                ? t.awaitingReply
+                : t.all;
   const tabs = (
     <TicketTabs
       label={t.ticketViews}
@@ -234,15 +316,45 @@ export default function Tickets({ api, admin = false, account }) {
         aria-labelledby="ticket-view-inbox"
         className="space-y-5"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-sm text-slate-500">{t.shared}</p>
-          <div className="flex gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex items-center gap-3">
+            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-sky-50 text-sky-700">
+              <Icon name="mail" className="size-5" />
+            </span>
+            <div>
+              <p className="text-sm font-semibold text-slate-900">{t.shared}</p>
+              <p className="mt-1 text-xs text-slate-500">
+                {syncing
+                  ? t.refreshingInbox
+                  : mailboxes?.results.some((box) => box.last_synced_at)
+                    ? `${t.synced}: ${timeText(
+                        mailboxes.results
+                          .filter((box) => box.last_synced_at)
+                          .map((box) => box.last_synced_at)
+                          .sort()
+                          .at(-1),
+                      )}`
+                    : t.waiting}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
             <button
-              className="btn-secondary"
-              onClick={() => setRefresh((value) => value + 1)}
+              type="button"
+              className={`inline-flex h-10 items-center justify-center gap-2 rounded-lg border px-3 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 disabled:cursor-wait ${syncing ? "border-slate-200 bg-slate-50 text-slate-500" : "border-slate-300 bg-white text-slate-600 hover:border-slate-400 hover:bg-slate-50 hover:text-slate-900"}`}
+              disabled={syncing || busy}
+              aria-busy={syncing}
+              aria-label={t.sync}
+              title="Sync email"
+              onClick={refreshInbox}
             >
-              <Icon name="refresh" className="size-4" />
-              {t.refresh}
+              <span className="inline-flex">
+                <Icon
+                  name="refresh"
+                  className={`size-4 ${syncing ? "animate-spin motion-reduce:animate-none" : ""}`}
+                />
+              </span>
+              {syncing ? t.refreshingInbox : t.sync}
             </button>
             {admin && (
               <button
@@ -256,6 +368,18 @@ export default function Tickets({ api, admin = false, account }) {
             )}
           </div>
         </div>
+        {refreshNotice && (
+          <div
+            role="status"
+            className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-5 text-slate-600"
+          >
+            <span
+              className="mt-1.5 size-1.5 shrink-0 rounded-full bg-sky-600"
+              aria-hidden="true"
+            />
+            <span>{refreshNotice}</span>
+          </div>
+        )}
         <Alert success>{notice}</Alert>
         <Alert>{error}</Alert>
         {mailboxes?.results.some(
@@ -360,6 +484,37 @@ export default function Tickets({ api, admin = false, account }) {
             </div>
           </details>
         )}
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="relative min-w-0 flex-1 sm:min-w-72">
+            <span className="sr-only">Search support tickets</span>
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search ticket #, customer, company, email or message..."
+              className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-100"
+            />
+          </label>
+          <button
+            type="button"
+            aria-pressed={unreadOnly}
+            className={`rounded-xl border px-4 py-3 text-sm font-medium ${unreadOnly ? "border-sky-300 bg-sky-50 text-sky-800" : "border-slate-200 bg-white text-slate-600"}`}
+            onClick={() => {
+              setUnreadOnly((value) => !value);
+              setPage(1);
+              setData(null);
+            }}
+          >
+            Unread{" "}
+            <span className="ms-2 rounded-full bg-sky-100 px-2 py-0.5 text-xs text-sky-800">
+              {data?.unread_count ?? "..."}
+            </span>
+          </button>
+          <p className="w-full text-xs text-slate-500">
+            Search applies to the selected tab
+            {query && data ? ` - ${data.count} results` : "."}
+          </p>
+        </div>
         <TicketTabs
           prefix="inbox-filter"
           label={t.inboxFilters}
@@ -386,6 +541,16 @@ export default function Tickets({ api, admin = false, account }) {
               count: data?.tab_counts?.engineering ?? null,
             },
             {
+              value: "engineering_resolved",
+              label: "Resolved by engineering",
+              count: data?.tab_counts?.engineering_resolved ?? null,
+            },
+            {
+              value: "resolved",
+              label: t.resolved,
+              count: data?.tab_counts?.resolved ?? null,
+            },
+            {
               value: "non_support",
               label: t.non_support,
               count: data?.tab_counts?.non_support ?? null,
@@ -393,16 +558,20 @@ export default function Tickets({ api, admin = false, account }) {
           ]}
           onChange={(next) =>
             filter(
-              next === "non_support"
-                ? "non_support"
-                : next === "awaiting"
-                  ? "pending"
-                  : "all",
-              next === "engineering"
-                ? "engineering"
-                : next === "mine"
-                  ? "mine"
-                  : "all",
+              next === "resolved"
+                ? "resolved"
+                : next === "non_support"
+                  ? "non_support"
+                  : next === "awaiting"
+                    ? "awaiting_support_reply"
+                    : "all",
+              next === "engineering_resolved"
+                ? "engineering_resolved"
+                : next === "engineering"
+                  ? "engineering"
+                  : next === "mine"
+                    ? "mine"
+                    : "all",
             )
           }
         />
@@ -411,13 +580,28 @@ export default function Tickets({ api, admin = false, account }) {
           role="tabpanel"
           aria-labelledby={`inbox-filter-${inboxTab}`}
         >
-          <div className="grid items-start gap-5 xl:grid-cols-[minmax(17rem,0.9fr)_minmax(0,1.7fr)]">
+          <div
+            className={`grid items-start gap-5 ${ownership === "engineering_resolved" && !selected ? "" : "xl:grid-cols-[300px_minmax(0,1fr)]"}`}
+          >
             <section
-              className="panel min-w-0 overflow-hidden"
+              className={`panel min-w-0 overflow-hidden ${ownership === "engineering_resolved" && !selected ? "" : "xl:flex xl:h-[max(680px,calc(100dvh-24px))] xl:flex-col"}`}
               aria-label={inboxLabel}
             >
               <header className="flex items-center justify-between border-b border-slate-100 px-4 py-4">
-                <h2 className="text-sm font-semibold">{t.conversations}</h2>
+                <h2 className="text-sm font-semibold">
+                  {ownership === "engineering_resolved"
+                    ? "Engineering results"
+                    : t.conversations}
+                </h2>
+                {ownership === "engineering_resolved" && selected && (
+                  <button
+                    type="button"
+                    className="text-xs font-medium text-sky-800 hover:underline"
+                    onClick={() => setSelected(null)}
+                  >
+                    Back to cards
+                  </button>
+                )}
                 <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-500">
                   {data?.count ?? "-"}
                 </span>
@@ -431,87 +615,84 @@ export default function Tickets({ api, admin = false, account }) {
                   <Icon name="mail" className="mx-auto size-8 text-slate-300" />
                   <p className="text-sm text-slate-500">{t.empty}</p>
                 </div>
+              ) : ownership === "engineering_resolved" ? (
+                <ResolvedEngineeringCards
+                  tickets={data.results}
+                  selected={selected}
+                  onReply={setSelected}
+                  compact={!!selected}
+                />
               ) : (
-                <ul className="divide-y divide-slate-100">
+                <ul className="min-h-0 space-y-2 overflow-y-auto bg-slate-50 p-2 xl:flex-1">
                   {data.results.map((ticket) => (
-                    <li key={ticket.id}>
+                    <li
+                      key={ticket.id}
+                      className={`overflow-hidden rounded-xl border shadow-sm transition ${selected === ticket.id ? "border-sky-400 bg-sky-50 ring-1 ring-sky-200" : "border-slate-200 bg-white hover:border-slate-300 hover:shadow-md"}`}
+                    >
                       <button
                         onClick={() => setSelected(ticket.id)}
+                        aria-label={ticket.subject}
+                        title={`${ticket.subject} (#${ticket.id})`}
                         aria-pressed={selected === ticket.id}
-                        className={`w-full border-s-[3px] p-4 text-start transition ${selected === ticket.id ? "border-sky-500 bg-sky-50/70" : "border-transparent hover:bg-slate-50"}`}
+                        className={`w-full border-s-[3px] px-3 py-4 text-start transition ${selected === ticket.id ? "border-sky-500 bg-sky-50/70" : "border-transparent hover:bg-slate-50/70"}`}
                       >
-                        <div className="mb-3 flex items-center gap-2">
-                          <Avatar
-                            name={ticket.customer_name || ticket.customer_email}
-                            small
-                          />
-                          <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-600">
-                            {ticket.customer_name || ticket.customer_email}
-                          </span>
-                          <span className="text-[10px] text-slate-400">
-                            #{ticket.id}
-                          </span>
-                          <Status
-                            value={ticket.waiting_status || ticket.status}
-                          />
-                        </div>
-                        <strong className="block truncate text-sm font-semibold">
-                          {ticket.subject}
-                        </strong>
-                        <p className="mt-1 line-clamp-2 text-xs leading-5 text-slate-500">
-                          {ticket.preview}
-                        </p>
-                        {ticket.engineering_tickets?.[0] && (
-                          <p className="mt-2 text-xs font-medium leading-5 text-slate-700">
-                            {ticket.engineering_tickets[0].status === "resolved"
-                              ? `Resolved by ${ticket.engineering_tickets[0].resolved_by?.name || "engineering team"}`
-                              : ticket.engineering_tickets[0].assigned_to
-                                ? `Engineer: ${ticket.engineering_tickets[0].assigned_to.name}`
-                                : "Awaiting engineering assignment"}
-                          </p>
-                        )}
-                        <div className="mt-3 flex min-w-0 items-center justify-between gap-2">
-                          <span
-                            className={`truncate rounded-full px-2 py-1 text-[11px] ${ticket.assigned_to ? "bg-sky-100/70 text-sky-800" : "bg-slate-100 text-slate-500"}`}
+                        <div className="flex min-w-0 items-center gap-2">
+                          <strong
+                            data-testid={`conversation-name-${ticket.id}`}
+                            className={`min-w-0 flex-1 truncate text-sm ${ticket.is_unread ? "font-bold text-slate-950" : "font-semibold text-slate-800"}`}
+                            title={[
+                              ticket.customer_name || ticket.customer_email,
+                              ticket.customer_company,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
                           >
-                            {ticket.assigned_to?.name || t.unassigned}
-                          </span>
-                          <time className="shrink-0 text-[10px] text-slate-400">
-                            {timeText(ticket.last_message_at)}
+                            {ticket.customer_name || ticket.customer_email}
+                            {ticket.customer_company
+                              ? ` · ${ticket.customer_company}`
+                              : ""}
+                          </strong>
+                          {ticket.is_unread && (
+                            <span
+                              aria-label="Unread"
+                              className="size-2 shrink-0 rounded-full bg-sky-600"
+                            />
+                          )}
+                        </div>
+                        <div className="mt-1 flex min-w-0 items-center gap-3">
+                          <p
+                            className={`min-w-0 flex-1 truncate text-xs leading-5 ${ticket.is_unread ? "font-medium text-slate-700" : "text-slate-500"}`}
+                          >
+                            {ticket.preview || ticket.subject}
+                          </p>
+                          <time
+                            dateTime={ticket.last_message_at || undefined}
+                            title={timeText(ticket.last_message_at)}
+                            className="shrink-0 text-[11px] tabular-nums text-slate-500"
+                          >
+                            {inboxTime(ticket.last_message_at)}
                           </time>
                         </div>
-                        {ticket.status === "non_support" && (
-                          <p className="mt-2 text-xs text-slate-600">
-                            {ticket.non_support_by
-                              ? `${t.nonSupportBy}: ${ticket.non_support_by.name}`
-                              : t.nonSupportUnknown}
-                            {ticket.non_support_at && (
-                              <time className="mt-1 block text-[10px] text-slate-400">
-                                {timeText(ticket.non_support_at)}
-                              </time>
-                            )}
-                          </p>
-                        )}
-                        <p className="mt-2 truncate text-[10px] text-slate-400">
-                          {t.lastReply}:{" "}
-                          <ReplyIdentity reply={ticket.last_reply} />
-                        </p>
+                        <div className="mt-2">
+                          {ticket.engineering_tickets?.[0] &&
+                          !["resolved", "non_support"].includes(
+                            ticket.status,
+                          ) ? (
+                            <EngineeringStatus
+                              value={ticket.engineering_tickets[0].status}
+                            />
+                          ) : (
+                            <Status
+                              value={ticket.waiting_status || ticket.status}
+                            />
+                          )}
+                        </div>
                       </button>
-                      {ownership === "engineering" &&
-                        ticket.engineering_tickets?.[0] && (
-                          <a
-                            className="mx-4 mb-4 inline-block text-xs font-medium text-sky-800 underline underline-offset-4 hover:text-sky-950"
-                            href={`/engineering/?engineering=${ticket.engineering_tickets[0].id}`}
-                          >
-                            Engineering ticket #
-                            {ticket.engineering_tickets[0].id}
-                          </a>
-                        )}
                     </li>
                   ))}
                 </ul>
               )}
-              <footer className="flex items-center justify-between gap-2 border-t border-slate-100 p-3">
+              <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-100 p-3">
                 <button
                   className="btn-secondary"
                   disabled={page === 1}
@@ -543,9 +724,10 @@ export default function Tickets({ api, admin = false, account }) {
                 account={account}
                 members={members}
                 refreshKey={refresh}
+                focusReply={ownership === "engineering_resolved"}
                 onChange={() => setRefresh((value) => value + 1)}
               />
-            ) : (
+            ) : ownership === "engineering_resolved" ? null : (
               <section className="panel grid min-h-96 place-content-center gap-4 px-8 py-16 text-center">
                 <span className="mx-auto grid size-16 place-items-center rounded-2xl bg-sky-50 text-sky-500">
                   <Icon name="mail" className="size-8" />
@@ -565,6 +747,74 @@ export default function Tickets({ api, admin = false, account }) {
   );
 }
 
+function ResolvedEngineeringCards({ tickets, selected, onReply, compact }) {
+  return (
+    <ul
+      className={`grid gap-4 p-4 ${compact ? "" : "md:grid-cols-2 2xl:grid-cols-3"}`}
+    >
+      {tickets.map((ticket) => {
+        const engineering = ticket.engineering_tickets[0];
+        return (
+          <li
+            key={ticket.id}
+            className={`flex min-w-0 flex-col gap-3 rounded-xl border bg-white p-4 shadow-sm ${selected === ticket.id ? "border-sky-400 ring-1 ring-sky-100" : "border-slate-200"}`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <a
+                className="text-xs font-semibold text-sky-800 hover:underline"
+                href={`/engineering/?engineering=${engineering.id}`}
+              >
+                Ticket #{ticket.id}
+              </a>
+              <span className="rounded-full bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-800">
+                Resolved by engineering
+              </span>
+            </div>
+            <h3
+              className={`text-sm text-slate-900 ${ticket.is_unread ? "font-bold" : "font-semibold"}`}
+            >
+              {ticket.subject}
+            </h3>
+            <div className="text-xs leading-5 text-slate-600">
+              <p className="font-medium">
+                {ticket.customer_name || ticket.customer_email}
+              </p>
+              {ticket.customer_company && <p>{ticket.customer_company}</p>}
+              {ticket.customer_name && (
+                <p className="break-all">{ticket.customer_email}</p>
+              )}
+            </div>
+            <LabelChips labels={engineering.labels || []} />
+            <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+              <p className="mb-1 text-xs font-semibold text-slate-700">
+                Engineering result
+              </p>
+              <p className="line-clamp-4 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700">
+                {engineering.result ||
+                  "Open the engineering ticket to review the result."}
+              </p>
+            </div>
+            <p className="text-xs text-slate-500">
+              {engineering.resolved_by?.name || "Engineering team"} ?{" "}
+              {timeText(engineering.resolved_at)}
+            </p>
+            <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+              <Status value={ticket.waiting_status || ticket.status} />
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => onReply(ticket.id)}
+              >
+                Reply to customer
+              </button>
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export function Conversation({
   id,
   api,
@@ -572,9 +822,19 @@ export function Conversation({
   members,
   refreshKey,
   onChange,
+  focusReply = false,
 }) {
   const [ticket, setTicket] = useState(null);
-  const [body, setBody] = useState("");
+  const conversationPanel = useRef(null);
+  useEffect(() => {
+    if (ticket?.id && !focusReply && window.innerWidth >= 1280)
+      conversationPanel.current?.scrollIntoView({
+        block: "start",
+        behavior: "smooth",
+      });
+  }, [ticket?.id, focusReply]);
+  const [body, setBody, clearReplyDraft, draftStorageAvailable] =
+    useSessionDraft(draftKey(account, "reply", id), "");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -594,6 +854,36 @@ export function Conversation({
       mounted.current = false;
     };
   }, []);
+  const replyFocused = useRef(false);
+  useEffect(() => {
+    if (!focusReply || !ticket || replyFocused.current) return;
+    const input = document.getElementById("ticket-reply");
+    if (input) {
+      replyFocused.current = true;
+      input.scrollIntoView({ behavior: "smooth", block: "center" });
+      input.focus({ preventScroll: true });
+    }
+  }, [focusReply, ticket]);
+  const readAttempt = useRef(null);
+  useEffect(() => {
+    if (!ticket?.latest_message_id || !ticket.is_unread) return;
+    const key = `${id}:${ticket.latest_message_id}`;
+    if (readAttempt.current === key) return;
+    readAttempt.current = key;
+    api
+      .markSupportRead(id, ticket.latest_message_id)
+      .then(() => {
+        if (mounted.current) {
+          setTicket((value) =>
+            value ? { ...value, is_unread: false } : value,
+          );
+          onChange();
+        }
+      })
+      .catch(() => {
+        readAttempt.current = null;
+      });
+  }, [api, id, ticket?.latest_message_id, ticket?.is_unread]);
   useEffect(() => {
     const controller = new AbortController();
     let timer;
@@ -672,13 +962,17 @@ export function Conversation({
         ) {
           setBody(draft.body);
           setDraftNote(
-            "AI draft ? review and edit before sending. Nothing has been sent.",
+            "AI draft - review and edit before sending. Nothing has been sent.",
           );
         }
         setDraftBusy(false);
-      } catch {
+      } catch (err) {
         if (!controller.signal.aborted) {
-          setDraftError("AI draft unavailable. Write your reply or retry.");
+          setDraftError(
+            err.code === "ai_quota_exceeded"
+              ? "Your company has reached today's AI limit. You can write the reply manually."
+              : "AI draft unavailable. Write your reply or retry.",
+          );
           setDraftBusy(false);
         }
       }
@@ -761,7 +1055,8 @@ export function Conversation({
   }
   const canManage = ["admin", "manager"].includes(account?.role);
   const mine = ticket?.assigned_to?.id === account?.id;
-  const available = !ticket?.assigned_to || canManage;
+  const available =
+    account?.role !== "engineer" && (!ticket?.assigned_to || canManage);
   function assign(target) {
     act(async () => {
       const updated = await api.assignTicket(
@@ -773,7 +1068,11 @@ export function Conversation({
     });
   }
   return (
-    <section className="panel min-w-0 overflow-hidden">
+    <section
+      ref={conversationPanel}
+      aria-label="Open conversation"
+      className="panel flex min-w-0 flex-col overflow-hidden xl:h-[max(680px,calc(100dvh-24px))]"
+    >
       <div className="space-y-3 px-5 pt-4">
         <Alert>{error}</Alert>
         <Alert notice>{notice}</Alert>
@@ -784,13 +1083,12 @@ export function Conversation({
         </p>
       ) : (
         <>
-          <header className="space-y-2 border-b border-slate-200 px-5 pb-4 pt-3 sm:px-6">
+          <header className="shrink-0 space-y-2 border-b border-slate-200 px-5 pb-4 pt-3 sm:px-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-medium tracking-wide text-slate-400">
                   #{ticket.id}
                 </span>
-                <Status value={ticket.waiting_status || ticket.status} />
               </div>
               <a
                 className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-700 hover:underline"
@@ -814,41 +1112,69 @@ export function Conversation({
             <h2 className="text-lg font-semibold leading-7 tracking-tight text-slate-800 wrap-anywhere">
               {ticket.subject}
             </h2>
-            <dl
-              className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs sm:grid-cols-3"
-              aria-label="Customer contact details"
-            >
-              <div>
-                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                  Company
-                </dt>
-                <dd className="mt-1 font-medium text-slate-900 wrap-anywhere">
-                  {ticket.customer_company || "Not provided"}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                  Customer
-                </dt>
-                <dd className="mt-1 font-medium text-slate-900 wrap-anywhere">
-                  {ticket.customer_name || "Not provided"}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                  Email
-                </dt>
-                <dd className="mt-1 text-slate-700 wrap-anywhere">
-                  {ticket.customer_email}
-                </dd>
-              </div>
-            </dl>
           </header>
-          <div className="grid lg:grid-cols-[minmax(0,1fr)_220px]">
+          <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_240px]">
             <aside
-              className="space-y-4 border-t border-slate-200 bg-slate-50/80 p-4 lg:col-start-2 lg:row-start-1 lg:border-s lg:border-t-0"
+              className="space-y-4 border-t border-slate-200 bg-slate-50/80 p-4 xl:overflow-y-auto lg:col-start-2 lg:row-start-1 lg:border-s lg:border-t-0"
               aria-label={t.assignee}
             >
+              <div className="space-y-2">
+                <h3 className="text-xs font-semibold text-slate-600">
+                  Ticket details
+                </h3>
+                <Status value={ticket.waiting_status || ticket.status} />
+                {!ticket.is_unread && ticket.latest_message_id && (
+                  <button
+                    type="button"
+                    className="block text-xs text-slate-500 hover:text-sky-800"
+                    onClick={async () => {
+                      try {
+                        await api.markSupportRead(
+                          id,
+                          ticket.latest_message_id,
+                          false,
+                        );
+                        readAttempt.current = `${id}:${ticket.latest_message_id}`;
+                        setTicket((value) => ({ ...value, is_unread: true }));
+                        onChange();
+                      } catch {
+                        setError(t.actionError);
+                      }
+                    }}
+                  >
+                    Mark unread
+                  </button>
+                )}
+              </div>
+              <dl
+                className="space-y-3 border-t border-slate-200 pt-4 text-xs"
+                aria-label="Customer contact details"
+              >
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    Company
+                  </dt>
+                  <dd className="mt-1 font-medium text-slate-900 wrap-anywhere">
+                    {ticket.customer_company || "Not provided"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    Customer
+                  </dt>
+                  <dd className="mt-1 font-medium text-slate-900 wrap-anywhere">
+                    {ticket.customer_name || "Not provided"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    Email
+                  </dt>
+                  <dd className="mt-1 text-slate-700 wrap-anywhere">
+                    {ticket.customer_email}
+                  </dd>
+                </div>
+              </dl>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-2.5">
                   <Avatar name={ticket.assigned_to?.name} support small />
@@ -952,8 +1278,11 @@ export function Conversation({
                 }}
               />
             </aside>
-            <div className="min-w-0 lg:col-start-1 lg:row-start-1">
-              <div className="space-y-5 bg-slate-100/80 p-4 sm:p-6">
+            <div className="flex min-h-0 min-w-0 flex-col lg:col-start-1 lg:row-start-1">
+              <div
+                aria-label="Message history"
+                className="min-h-0 flex-1 space-y-6 bg-white p-4 sm:p-6 xl:overflow-y-auto"
+              >
                 {ticket.older_before && (
                   <button
                     className="btn-secondary"
@@ -963,14 +1292,19 @@ export function Conversation({
                     {t.older}
                   </button>
                 )}
-                <ol className="space-y-5">
+                <ol aria-label="Conversation messages" className="space-y-7">
                   {ticket.messages.map((message) => (
                     <li
                       key={message.id}
-                      className={`rounded-xl border shadow-sm ${message.is_outbound ? "border-sky-200 bg-sky-50" : "border-slate-300 bg-white"}`}
+                      aria-label={
+                        message.is_outbound
+                          ? "Support message"
+                          : "Customer message"
+                      }
+                      className={`w-[94%] overflow-hidden border shadow-sm sm:w-[88%] ${message.is_outbound ? "ms-auto rounded-2xl rounded-se-sm border-sky-200 bg-sky-100/60" : "me-auto rounded-2xl rounded-ss-sm border-slate-200 bg-white"}`}
                     >
                       <div
-                        className={`flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 ${message.is_outbound ? "border-sky-100" : "border-slate-100"}`}
+                        className={`flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 ${message.is_outbound ? "border-sky-200/70 bg-sky-100/60" : "border-slate-100 bg-white"}`}
                       >
                         <div className="flex min-w-0 items-center gap-2">
                           <Avatar
@@ -981,13 +1315,15 @@ export function Conversation({
                           <strong className="text-xs font-medium text-slate-700 wrap-anywhere">
                             {message.agent?.name || message.sender_email}
                           </strong>
-                          <span className="text-[10px] text-slate-400">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${message.is_outbound ? "bg-sky-800 text-white" : "bg-slate-100 text-slate-600"}`}
+                          >
                             {message.is_outbound ? t.support : t.customer}
                           </span>
                         </div>
                         <time
                           dateTime={message.occurred_at}
-                          className="text-[10px] text-slate-400"
+                          className="text-[11px] text-slate-500"
                         >
                           {timeText(message.occurred_at)}
                         </time>
@@ -1020,7 +1356,7 @@ export function Conversation({
               </div>
               <form
                 onSubmit={send}
-                className="space-y-3 border-t border-slate-300 bg-white p-5 sm:p-6"
+                className="shrink-0 space-y-2 rounded-t-xl border-t border-slate-200 bg-white p-4 shadow-[0_-4px_16px_rgba(15,23,42,0.04)] xl:max-h-[45%] xl:overflow-y-auto"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label
@@ -1032,6 +1368,26 @@ export function Conversation({
                   <span className="text-[11px] text-slate-400 wrap-anywhere">
                     {ticket.mailbox}
                   </span>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                  <span>
+                    {draftStorageAvailable
+                      ? "Reply drafts are kept in this browser tab for 8 hours."
+                      : "Draft storage is unavailable. Keep this page open until you send."}
+                  </span>
+                  {body.trim() && (
+                    <button
+                      type="button"
+                      className="font-medium text-slate-600 underline"
+                      disabled={busy}
+                      onClick={() => {
+                        clearReplyDraft();
+                        setDraftNote("");
+                      }}
+                    >
+                      Discard draft
+                    </button>
+                  )}
                 </div>
                 {draftBusy && (
                   <p role="status" className="text-xs text-sky-700">
@@ -1064,7 +1420,7 @@ export function Conversation({
                 <textarea
                   id="ticket-reply"
                   className="w-full rounded-xl border border-slate-200 bg-slate-50/50 p-4 text-sm leading-6 outline-none transition focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-100 disabled:opacity-50"
-                  rows="5"
+                  rows="3"
                   maxLength={20000}
                   required
                   disabled={

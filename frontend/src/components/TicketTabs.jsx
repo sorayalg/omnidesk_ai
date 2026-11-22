@@ -26,6 +26,10 @@ export default function TicketTabs({ label, items, value, onChange, prefix }) {
           type="button"
           role="tab"
           id={`${prefix}-${item.value}`}
+          aria-label={item.label}
+          aria-description={
+            item.count != null ? `${item.count} tickets` : undefined
+          }
           aria-selected={value === item.value}
           aria-controls={`${prefix}-panel`}
           tabIndex={value === item.value ? 0 : -1}

@@ -46,7 +46,7 @@ class SupportDraftView(SessionAccountView):
             draft.generating_until = lease
             draft.save()
         try:
-            result = summarize(ticket, instructions=INSTRUCTIONS)
+            result = summarize(ticket, instructions=INSTRUCTIONS, actor=request.user, purpose="support_reply")
             # Recheck context after the remote call. Never publish a draft for an old message.
             ticket.refresh_from_db()
             current = ticket.messages.order_by("-occurred_at", "-pk").first()

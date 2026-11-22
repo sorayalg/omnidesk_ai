@@ -3,9 +3,19 @@ from . import views, engineering
 from .support_drafts import SupportDraftView
 from .screenshots import ScreenshotList, ScreenshotContent
 from .comments import CommentList, CommentDetail, CommentImage
+from .planning import EngineeringRead, SupportRead, EngineeringBoard, EngineeringWorkload
+from .labels import LabelList, LabelDetail, TicketLabel
 
 app_name = "tickets"
 urlpatterns = [
+    path("engineering/labels/", LabelList.as_view(), name="engineering-labels"),
+    path("engineering/labels/<int:pk>/", LabelDetail.as_view(), name="engineering-label"),
+    path("engineering/<int:pk>/labels/", TicketLabel.as_view(), name="engineering-ticket-labels"),
+    path("engineering/board/", EngineeringBoard.as_view(), name="engineering-board"),
+    path("engineering/workload/", EngineeringWorkload.as_view(), name="engineering-workload"),
+    path("engineering/<int:pk>/read/", EngineeringRead.as_view(), name="engineering-read"),
+    path("<int:pk>/read/", SupportRead.as_view(), name="support-read"),
+    path("refresh/", views.InboxRefresh.as_view(), name="refresh"),
     path("engineering/<int:pk>/comments/", CommentList.as_view(), name="engineering-comments"),
     path("engineering/comments/<int:pk>/", CommentDetail.as_view(), name="engineering-comment"),
     path("engineering/comment-images/<int:pk>/", CommentImage.as_view(), name="engineering-comment-image"),

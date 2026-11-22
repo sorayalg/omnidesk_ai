@@ -174,9 +174,14 @@ export default function TicketAnalytics({
             {[
               [t.totalTickets, data.summary.total],
               [t.non_support, data.summary.non_support],
-              [t.pendingNow, data.summary.pending],
-              [t.first_replied, data.summary.first_replied],
+              [t.awaiting_support_reply, data.summary.awaiting_support_reply],
+              [t.awaiting_customer_reply, data.summary.awaiting_customer_reply],
+              [
+                t.awaiting_engineering_reply,
+                data.summary.awaiting_engineering_reply,
+              ],
               [t.resolved, data.summary.resolved],
+              ["Resolved by engineering", data.summary.engineering_resolved],
             ].map(([label, value]) => (
               <Card key={label} label={label} value={value} accent />
             ))}
@@ -207,6 +212,31 @@ export default function TicketAnalytics({
               value={dateText(data.summary.oldest_pending_at)}
             />
           </div>
+          {data.ai_usage && (
+            <section
+              className="panel flex flex-wrap items-center justify-between gap-3 p-4"
+              aria-label="AI usage today"
+            >
+              <div>
+                <h3 className="text-sm font-semibold text-slate-800">
+                  AI usage today
+                </h3>
+                <p className="mt-1 text-xs text-slate-500">
+                  {data.ai_usage.day} ? {data.ai_usage.timezone}
+                </p>
+              </div>
+              <div className="text-sm text-slate-700">
+                <strong>
+                  {data.ai_usage.used} / {data.ai_usage.limit}
+                </strong>{" "}
+                requests ? {data.ai_usage.remaining} remaining
+                <p className="mt-1 text-xs text-slate-500">
+                  {data.ai_usage.successful} successful ? {data.ai_usage.failed}{" "}
+                  failed
+                </p>
+              </div>
+            </section>
+          )}
           <MonthlyChart rows={data.monthly} />
           <section
             className="panel overflow-hidden"
@@ -313,7 +343,7 @@ export default function TicketAnalytics({
                     {[
                       t.connectedMailboxes,
                       t.totalTickets,
-                      t.pendingNow,
+                      t.awaiting_support_reply,
                       t.resolved,
                     ].map((label) => (
                       <th

@@ -1,3 +1,5 @@
+import { useSessionDraft } from "../hooks/useSessionDraft";
+import { draftKey } from "../drafts";
 import { useEffect, useRef, useState } from "react";
 import {
   referralSections,
@@ -47,16 +49,35 @@ function ScreenshotPreview({ image }) {
   );
 }
 
-export default function ReferralDialog({ ticket, api, onClose, onSent }) {
+export default function ReferralDialog({
+  ticket,
+  api,
+  account,
+  onClose,
+  onSent,
+}) {
   const scrollArea = useRef(null);
   const fileInput = useRef(null);
   const uploadButton = useRef(null);
-  const dialog = useRef(null),
-    [name, setName] = useState(ticket.customer_name || ""),
-    [company, setCompany] = useState(ticket.customer_company || "");
-  const [sections, setSections] = useState(emptySections);
-  const [urls, setUrls] = useState([""]),
-    [images, setImages] = useState([]),
+  const dialog = useRef(null);
+  const [name, setName, clearName] = useSessionDraft(
+    draftKey(account, "referral-name", ticket.id),
+    ticket.customer_name || "",
+  );
+  const [company, setCompany, clearCompany] = useSessionDraft(
+    draftKey(account, "referral-company", ticket.id),
+    ticket.customer_company || "",
+  );
+  const [sections, setSections, clearSections, draftStorageAvailable] =
+    useSessionDraft(
+      draftKey(account, "referral-sections", ticket.id),
+      emptySections(),
+    );
+  const [urls, setUrls, clearUrls] = useSessionDraft(
+    draftKey(account, "referral-urls", ticket.id),
+    [""],
+  );
+  const [images, setImages] = useState([]),
     [imageBusy, setImageBusy] = useState(false);
   const [busy, setBusy] = useState(false),
     [generating, setGenerating] = useState(false),
@@ -109,9 +130,13 @@ export default function ReferralDialog({ ticket, api, onClose, onSent }) {
       setNote(
         `Draft prepared from ${data.message_count} messages. Review before sending.`,
       );
-    } catch {
+    } catch (err) {
       setError(
-        "AI draft unavailable. You can write the issue manually; your draft has been kept.",
+        err.code === "ai_quota_exceeded"
+          ? "Your company has reached today's AI limit. You can complete this form manually."
+          : err.code === "ai_rate_limited"
+            ? "The AI provider is busy or its quota is exhausted. Try later or write the brief manually."
+            : "AI draft unavailable. You can write the issue manually; your draft has been kept.",
       );
     } finally {
       setGenerating(false);
@@ -177,6 +202,10 @@ export default function ReferralDialog({ ticket, api, onClose, onSent }) {
         customer_company: company,
         linked_urls: urls.map((url) => url.trim()).filter(Boolean),
       });
+      clearName();
+      clearCompany();
+      clearSections();
+      clearUrls();
       onSent();
     } catch {
       setError(
@@ -226,7 +255,9 @@ export default function ReferralDialog({ ticket, api, onClose, onSent }) {
               Refer to engineering
             </h2>
             <p className="mt-1 text-xs text-slate-500">
-              Prepare the details below. Nothing is sent until you submit.
+              {draftStorageAvailable
+                ? "Your draft is kept in this tab. Nothing is sent until you submit."
+                : "Keep this window open: draft storage is unavailable."}
             </p>
           </div>
           <button

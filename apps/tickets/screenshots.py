@@ -53,7 +53,7 @@ class ScreenshotList(SessionAccountView):
 
     def get(self, request, pk):
         ticket = get_object_or_404(Ticket, pk=pk, organization_id=request.user.organization_id)
-        return Response({"results": [screenshot_data(row) for row in ticket.screenshots.select_related("uploaded_by").order_by("created_at")]})
+        return Response({"results": [screenshot_data(row) for row in ticket.screenshots.select_related("uploaded_by").defer("content").order_by("created_at")]})
 
     def post(self, request, pk):
         if request.user.role == "engineer": raise PermissionDenied()
@@ -67,7 +67,7 @@ class ScreenshotList(SessionAccountView):
                         index_images(ticket, message, raw.get("payload", {}))
                     except Exception:
                         failed = True
-            return Response({"results": [screenshot_data(row) for row in ticket.screenshots.select_related("uploaded_by").order_by("created_at")], "import_failed": failed})
+            return Response({"results": [screenshot_data(row) for row in ticket.screenshots.select_related("uploaded_by").defer("content").order_by("created_at")], "import_failed": failed})
         if not isinstance(request.data, dict) or set(request.data) != {"filename", "mime_type", "data"}: raise ValidationError("Invalid image.")
         mime = request.data["mime_type"]
         name = request.data["filename"]

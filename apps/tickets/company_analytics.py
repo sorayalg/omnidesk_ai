@@ -8,6 +8,8 @@ from django.utils import timezone
 from .analytics import organization_members, page_number
 from .models import GmailMailbox, Ticket, TicketAssignmentEvent, TicketMessage, TicketResolution
 from .sync_health import mailbox_health
+from .workflow import with_workflow, workflow_counts
+from .ai_usage import summary as ai_usage_summary
 
 
 def company_analytics(request):
@@ -20,6 +22,8 @@ def company_analytics(request):
     total = sum(statuses.values())
     support_total = total - statuses['non_support']
     tickets = tickets.exclude(status='non_support')
+    tickets = with_workflow(tickets)
+    waiting = workflow_counts(tickets)
     open_rows = tickets.exclude(status='resolved')
     assignments = TicketAssignmentEvent.objects.filter(ticket__organization_id=org, assigned_to__isnull=False)
     resolutions = TicketResolution.objects.filter(ticket__organization_id=org).exclude(ticket__status='non_support')
@@ -40,9 +44,11 @@ def company_analytics(request):
     completed = {(r['month'].year, r['month'].month): r['total'] for r in resolutions.filter(resolved_at__gte=since).annotate(month=TruncMonth('resolved_at', tzinfo=zone)).values('month').annotate(total=Count('ticket_id', distinct=True))}
     mailboxes = GmailMailbox.objects.filter(organization_id=org).annotate(total=Count('tickets'),
         pending=Count('tickets', filter=Q(tickets__status='pending')), resolved=Count('tickets', filter=Q(tickets__status='resolved')))
-    oldest_pending = tickets.filter(status='pending').aggregate(value=Min('received'))['value']
-    return {'scope': 'all_time', 'timezone': str(zone), 'page': page, 'count': members.count(),
-        'summary': {'total': total, **statuses,
+    pending_by_mailbox = {row["mailbox_id"]: row["total"] for row in tickets.filter(waiting_status="awaiting_support_reply").values("mailbox_id").annotate(total=Count("pk"))}
+    oldest_pending = tickets.filter(waiting_status='awaiting_support_reply').aggregate(value=Min('received'))['value']
+    return {'ai_usage': ai_usage_summary(request.user.organization), 'scope': 'all_time', 'timezone': str(zone), 'page': page, 'count': members.count(),
+        'summary': {'total': total, **statuses, **{key: waiting[key] for key in ('awaiting_support_reply', 'awaiting_engineering_reply', 'awaiting_customer_reply')},
+            'engineering_resolved': tickets.filter(engineering_tickets__status='resolved').values('pk').distinct().count(),
             'assigned_open': open_rows.filter(assigned_to__isnull=False).count(),
             'unassigned_open': open_rows.filter(assigned_to__isnull=True).count(),
             'weekend_incoming': tickets.annotate(day=ExtractIsoWeekDay('received', tzinfo=zone)).filter(day__in=[6, 7]).count(),
@@ -59,4 +65,4 @@ def company_analytics(request):
             'resolved_total': resolved.get(member.pk, 0)} for member in rows],
         'mailboxes': [{'id': mailbox.pk, 'email': mailbox.email, 'is_active': mailbox.is_active, 'sync_error': mailbox.sync_error,
             'health': mailbox_health(mailbox),
-            'last_synced_at': mailbox.last_synced_at, 'total': mailbox.total, 'pending': mailbox.pending, 'resolved': mailbox.resolved} for mailbox in mailboxes]}
+            'last_synced_at': mailbox.last_synced_at, 'total': mailbox.total, 'pending': pending_by_mailbox.get(mailbox.pk, 0), 'resolved': mailbox.resolved} for mailbox in mailboxes]}

@@ -135,7 +135,12 @@ class EngineeringTicket(models.Model):
     description_doc = models.JSONField(default=dict, blank=True)
     result_doc = models.JSONField(default=dict, blank=True)
     linked_urls = models.JSONField(default=list, blank=True)
-    status = models.CharField(max_length=20, default="pending", choices=[("pending", "Pending"), ("in_progress", "In progress"), ("resolved", "Resolved")])
+    status = models.CharField(max_length=20, default="pending", choices=[("pending", "Pending"), ("queued", "Queued"), ("in_progress", "In progress"), ("resolved", "Resolved")])
+    priority = models.CharField(max_length=10, default="normal", choices=[("low", "Low"), ("normal", "Normal"), ("high", "High"), ("urgent", "Urgent")])
+    due_date = models.DateField(null=True, blank=True)
+    queue_position = models.PositiveIntegerField(default=1000)
+    labels = models.ManyToManyField("EngineeringLabel", related_name="tickets", blank=True)
+    revision = models.PositiveBigIntegerField(default=1)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="engineering_referrals")
     assigned_to = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="engineering_tickets")
     result = models.TextField(blank=True)
@@ -147,7 +152,7 @@ class EngineeringTicket(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["support_ticket"], name="engineering_one_referral"),
-            models.CheckConstraint(condition=models.Q(status__in=["pending", "in_progress", "resolved"]), name="engineering_valid_status"),
+            models.CheckConstraint(condition=models.Q(status__in=["pending", "queued", "in_progress", "resolved"]), name="engineering_valid_status"),
         ]
         ordering = ["-updated_at", "-pk"]
 
@@ -211,3 +216,74 @@ class EngineeringCommentImage(models.Model):
     filename = models.CharField(max_length=200)
     mime_type = models.CharField(max_length=40)
     content = models.BinaryField()
+
+
+class AIQuota(models.Model):
+    organization = models.OneToOneField("organizations.Organization", on_delete=models.CASCADE)
+    daily_limit = models.PositiveIntegerField(default=100)
+
+
+class AIUsageDay(models.Model):
+    organization = models.ForeignKey("organizations.Organization", on_delete=models.CASCADE)
+    day = models.DateField()
+    requests = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["organization", "day"], name="tickets_ai_org_day")]
+
+
+class AIRequestLog(models.Model):
+    usage_day = models.ForeignKey(AIUsageDay, on_delete=models.CASCADE, related_name="calls")
+    ticket = models.ForeignKey(Ticket, on_delete=models.SET_NULL, null=True)
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True)
+    purpose = models.CharField(max_length=30)
+    provider = models.CharField(max_length=20)
+    model = models.CharField(max_length=120)
+    status = models.CharField(max_length=20, default="running")
+    error_code = models.CharField(max_length=40, blank=True)
+    input_tokens = models.PositiveIntegerField(default=0)
+    output_tokens = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class EngineeringReadReceipt(models.Model):
+    ticket = models.ForeignKey(EngineeringTicket, on_delete=models.CASCADE, related_name="read_receipts")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    revision = models.PositiveBigIntegerField(default=0)
+    read_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["ticket", "user"], name="engineering_reader_unique")]
+
+
+class SupportReadReceipt(models.Model):
+    ticket = models.ForeignKey(Ticket, on_delete=models.CASCADE, related_name="read_receipts")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    message_id = models.PositiveBigIntegerField(default=0)
+    read_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["ticket", "user"], name="support_reader_unique")]
+
+
+class EngineeringActivity(models.Model):
+    ticket = models.ForeignKey(EngineeringTicket, on_delete=models.CASCADE, related_name="activity")
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    kind = models.CharField(max_length=40)
+    changes = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-pk"]
+
+
+class EngineeringLabel(models.Model):
+    organization = models.ForeignKey("organizations.Organization", on_delete=models.CASCADE)
+    name = models.CharField(max_length=40)
+    color = models.CharField(max_length=7, default="#0f766e")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name", "pk"]
+        constraints = [models.UniqueConstraint(Lower("name"), "organization", name="engineering_label_org_name")]

@@ -47,6 +47,57 @@ export function createApi(urls, fetcher = (...args) => fetch(...args)) {
   }
 
   return {
+    engineeringLabels: async () =>
+      (await request(`${urls.tickets}engineering/labels/`)).json(),
+    createEngineeringLabel: async (data) =>
+      (
+        await mutation(`${urls.tickets}engineering/labels/`, data, "POST")
+      ).json(),
+    editEngineeringLabel: async (id, data) =>
+      (
+        await mutation(
+          `${urls.tickets}engineering/labels/${id}/`,
+          data,
+          "PATCH",
+        )
+      ).json(),
+    selectEngineeringLabel: async (id, label_id, selected) =>
+      (
+        await mutation(
+          `${urls.tickets}engineering/${id}/labels/`,
+          { label_id, selected },
+          "POST",
+        )
+      ).json(),
+    markEngineeringRead: async (id, revision, read = true) =>
+      (
+        await mutation(
+          `${urls.tickets}engineering/${id}/read/`,
+          { revision, read },
+          "POST",
+        )
+      ).json(),
+    markSupportRead: async (id, message_id, read = true) =>
+      (
+        await mutation(
+          `${urls.tickets}${id}/read/`,
+          { message_id, read },
+          "POST",
+        )
+      ).json(),
+    engineeringBoard: async (filters = {}, signal) =>
+      (
+        await request(
+          `${urls.tickets}engineering/board/?${new URLSearchParams(filters)}`,
+          { signal },
+        )
+      ).json(),
+    engineeringWorkload: async (signal) =>
+      (
+        await request(`${urls.tickets}engineering/workload/`, { signal })
+      ).json(),
+    refreshInbox: async () =>
+      (await mutation(`${urls.tickets}refresh/`, {}, "POST")).json(),
     engineeringComments: async (id, before, signal) =>
       (
         await request(
@@ -97,10 +148,11 @@ export function createApi(urls, fetcher = (...args) => fetch(...args)) {
       signal,
       search = "",
       mine = false,
+      filters = {},
     ) =>
       (
         await request(
-          `${urls.tickets}engineering/?status=${encodeURIComponent(status)}&page=${page}&q=${encodeURIComponent(search)}&mine=${mine ? "1" : "0"}`,
+          `${urls.tickets}engineering/?status=${encodeURIComponent(status)}&page=${page}&q=${encodeURIComponent(search)}&mine=${mine ? "1" : "0"}&${new URLSearchParams(filters)}`,
           { signal },
         )
       ).json(),
@@ -182,10 +234,17 @@ export function createApi(urls, fetcher = (...args) => fetch(...args)) {
         })
       ).json();
     },
-    tickets: async (status, page = 1, signal, ownership = "all") =>
+    tickets: async (
+      status,
+      page = 1,
+      signal,
+      ownership = "all",
+      search = "",
+      unread = false,
+    ) =>
       (
         await request(
-          `${urls.tickets}?status=${encodeURIComponent(status)}&page=${page}&ownership=${encodeURIComponent(ownership)}`,
+          `${urls.tickets}?status=${encodeURIComponent(status)}&page=${page}&ownership=${encodeURIComponent(ownership)}${search ? `&q=${encodeURIComponent(search)}` : ""}${unread ? "&unread=1" : ""}`,
           { signal },
         )
       ).json(),

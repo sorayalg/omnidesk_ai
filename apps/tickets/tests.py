@@ -67,6 +67,23 @@ class TicketTests(MemberManagementSetup, TestCase):
         ticket.refresh_from_db()
         self.assertEqual(ticket.status, "pending")
 
+    def test_manual_refresh_syncs_active_mailboxes_in_current_org_only(self):
+        foreign = GmailMailbox.objects.create(organization=self.other, email="foreign-sync@example.com", connected_by=self.admin,
+            connected_at=timezone.now(), history_id="1")
+        self.client.force_login(self.agent)
+        with patch("apps.tickets.sync_health.run_sync", return_value="ok") as sync:
+            response = self.client.post(reverse("tickets:refresh"), {}, format="json")
+        self.assertEqual(response.status_code, 200)
+        sync.assert_called_once_with(self.mailbox.pk, force=True)
+        self.assertFalse(response.data["has_errors"])
+        self.assertEqual(response.data["results"][0]["id"], self.mailbox.pk)
+        self.mailbox.is_active = False
+        self.mailbox.save()
+        with patch("apps.tickets.sync_health.run_sync") as sync:
+            response = self.client.post(reverse("tickets:refresh"), {}, format="json")
+        sync.assert_not_called()
+        self.assertEqual(response.data["results"], [])
+
     def raw(self, id="m1", sender="Customer <customer@example.com>", thread="thread1", **changes):
         return {"id": id, "threadId": thread, "internalDate": str(int(timezone.now().timestamp() * 1000)),
             "labelIds": ["SENT"] if sender == self.mailbox.email else ["INBOX"], "payload": {"mimeType": "text/plain",

@@ -6,6 +6,7 @@ from django.db.models.functions import ExtractIsoWeekDay, TruncDate, TruncMonth
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from .workflow import with_workflow
 from .models import Ticket, TicketAssignmentEvent, TicketMessage, TicketResolution
 
 
@@ -37,8 +38,7 @@ def weekly_team_data(request, member_ids):
     weekend = {row['assigned_to_id']: row['total'] for row in events.filter(assigned_to_id__in=member_ids)
         .annotate(day=ExtractIsoWeekDay('assigned_at', tzinfo=zone)).filter(day__in=[6, 7])
         .values('assigned_to_id').annotate(total=Count('ticket_id', distinct=True))}
-    pending = {row['assigned_to_id']: row['total'] for row in Ticket.objects.filter(
-        organization_id=request.user.organization_id, status='pending', assigned_to_id__in=member_ids)
+    pending = {row['assigned_to_id']: row['total'] for row in with_workflow(Ticket.objects.filter(organization_id=request.user.organization_id, assigned_to_id__in=member_ids)).filter(waiting_status='awaiting_support_reply')
         .values('assigned_to_id').annotate(total=Count('pk'))}
     first_incoming = TicketMessage.objects.filter(ticket_id=OuterRef('pk'), is_outbound=False).order_by('occurred_at', 'pk')
     incoming = Ticket.objects.filter(organization_id=request.user.organization_id).annotate(
@@ -50,7 +50,7 @@ def weekly_team_data(request, member_ids):
     return {'start': start, 'end': end,
         'assigned_tickets': events.values('ticket_id').distinct().count(),
         'weekend_incoming': weekend_incoming,
-        'pending': Ticket.objects.filter(organization_id=request.user.organization_id, status='pending').count(),
+        'pending': with_workflow(Ticket.objects.filter(organization_id=request.user.organization_id)).filter(waiting_status='awaiting_support_reply').count(),
         'members': {pk: {'assigned_week': assigned.get(pk, 0), 'weekend_assignments': weekend.get(pk, 0),
                         'pending': pending.get(pk, 0)} for pk in member_ids}}
 
@@ -60,7 +60,7 @@ def member_activity(request, member):
     preset, start, end, zone, assignments, resolutions = report_events(request)
     assignments = assignments.filter(assigned_to=member)
     resolutions = resolutions.filter(resolved_by=member)
-    current = Ticket.objects.filter(organization_id=request.user.organization_id, assigned_to=member)
+    current = with_workflow(Ticket.objects.filter(organization_id=request.user.organization_id, assigned_to=member))
     monthly = (end - start).days > 61
     def bucket(field):
         return TruncMonth(field, tzinfo=zone) if monthly else TruncDate(field, tzinfo=zone)
@@ -81,7 +81,7 @@ def member_activity(request, member):
         'summary': {'assigned_week': assignments.values('ticket_id').distinct().count(),
             'weekend_assignments': weekend.values('ticket_id').distinct().count(),
             'resolved_week': resolutions.values('ticket_id').distinct().count(),
-            'pending': current.filter(status='pending').count(),
+            'pending': current.filter(waiting_status='awaiting_support_reply').count(),
             'assigned_open': current.exclude(status__in=['resolved', 'non_support']).count()},
         'daily': [{'date': day, 'weekend': not monthly and day.weekday() >= 5,
             'assigned': daily_assigned.get(day, 0), 'resolved': daily_resolved.get(day, 0)} for day in buckets]}

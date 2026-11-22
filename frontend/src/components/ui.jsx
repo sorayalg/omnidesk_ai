@@ -1,3 +1,4 @@
+import { clearAllDrafts } from "../drafts";
 import { useRef, useState } from "react";
 import { copy } from "../messages";
 import { useStopPresence } from "./PresenceProvider";
@@ -12,7 +13,8 @@ export function Icon({ name, className = "size-5" }) {
     check: "M5 12l4 4L19 6",
     close: "M6 6l12 12 M6 18L18 6",
     logout: "M9 4H4v16h5 M14 8l4 4-4 4 M8 12h10",
-    refresh: "M20 7v5h-5 M4 17v-5h5 M6 6a8 8 0 0113 2 M18 18a8 8 0 01-13-2",
+    refresh:
+      "M3 9a9 9 0 0 1 15-4l3 4 M21 3v6h-6 M21 15a9 9 0 0 1-15 4l-3-4 M3 21v-6h6",
   };
   return (
     <svg
@@ -73,6 +75,7 @@ export function SignOut({ api, config, onError, className = "btn-secondary" }) {
     setBusy(true);
     try {
       await api.logout();
+      clearAllDrafts();
       stopPresence();
       window.location.replace(config.urls.loginPage);
     } catch {
@@ -120,6 +123,17 @@ export function dateText(value) {
     ? "-"
     : new Intl.DateTimeFormat(document.documentElement.lang, {
         dateStyle: "medium",
+      }).format(date);
+}
+
+export function dateTimeText(value) {
+  if (!value) return "-";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? "-"
+    : new Intl.DateTimeFormat(document.documentElement.lang || undefined, {
+        dateStyle: "medium",
+        timeStyle: "short",
       }).format(date);
 }
 

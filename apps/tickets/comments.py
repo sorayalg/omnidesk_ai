@@ -1,6 +1,7 @@
 import base64
 from uuid import UUID
 from django.db import transaction
+from django.db.models import Prefetch
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -12,6 +13,7 @@ from .access import lock_member
 from .analytics import organization_members
 from .models import EngineeringTicket, EngineeringComment, EngineeringCommentImage, EngineeringNotification
 from .screenshots import valid_image, TYPES, LIMIT
+from .engineering_workflow import touch
 
 
 def person(user):
@@ -61,7 +63,7 @@ class CommentList(SessionAccountView):
 
     def get(self, request, pk):
         ticket = get_object_or_404(EngineeringTicket, pk=pk, support_ticket__organization_id=request.user.organization_id)
-        query = ticket.comments.select_related("author").prefetch_related("mentions", "images")
+        query = ticket.comments.select_related("author").prefetch_related("mentions", Prefetch("images", queryset=EngineeringCommentImage.objects.defer("content")))
         before = request.query_params.get("before")
         if before:
             try: query = query.filter(pk__lt=int(before))
@@ -88,6 +90,7 @@ class CommentList(SessionAccountView):
             comment = EngineeringComment.objects.create(engineering_ticket=ticket, author=actor, body=body, request_id=request_id)
             comment.mentions.set(members)
             EngineeringCommentImage.objects.bulk_create([EngineeringCommentImage(comment=comment, **image) for image in images])
+            touch(ticket, actor, "comment_added", {"comment_id": comment.pk})
             notifications(comment, members, set())
             return Response(data(comment, actor), status=201)
 
@@ -114,6 +117,7 @@ class CommentDetail(SessionAccountView):
             comment.mentions.set(members)
             comment.images.exclude(pk__in=keep).delete()
             EngineeringCommentImage.objects.bulk_create([EngineeringCommentImage(comment=comment, **image) for image in images])
+            touch(comment.engineering_ticket, actor, "comment_edited", {"comment_id": comment.pk})
             notifications(comment, members, previous)
             return Response(data(comment, actor))
 

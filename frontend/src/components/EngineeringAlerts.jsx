@@ -37,6 +37,14 @@ export default function EngineeringAlerts({
           {error}
         </p>
       )}
+      {data?.count > 0 && (
+        <p className="text-xs font-semibold text-slate-600" role="status">
+          Engineering notifications{" "}
+          <span className="ms-1 rounded-full bg-emerald-100 px-2 py-0.5 text-emerald-900">
+            {data.count}
+          </span>
+        </p>
+      )}
       {data?.results.map((row) => (
         <div
           key={row.id}
@@ -56,8 +64,7 @@ export default function EngineeringAlerts({
             {row.kind === "mention"
               ? "You were mentioned:"
               : "Engineering result ready:"}{" "}
-            {row.subject} (ENG-
-            {row.engineering_ticket_id})
+            {row.subject} (#{row.support_ticket_id})
           </button>
           <button
             className="text-xs underline"

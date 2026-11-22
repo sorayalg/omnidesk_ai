@@ -22,3 +22,18 @@ API reference: https://developers.openai.com/api/reference/resources/responses/m
 Gemini is the default. Stay on a Google project without paid billing for free-tier testing; quotas and regional availability apply. Free-tier content may be used to improve Google products, so use synthetic tickets without sensitive data. See https://ai.google.dev/gemini-api/docs/pricing . There is no automatic fallback to a paid provider.
 
 To explicitly use OpenAI instead, set `AI_SUMMARY_PROVIDER=openai`, `OPENAI_API_KEY`, and optionally `OPENAI_SUMMARY_MODEL`.
+
+
+## Usage limits and diagnostics
+
+Every organization has a daily AI request budget (default: 100). A platform administrator can change it under **AI quotas** in Django admin, including setting it to zero. The day follows the organization's timezone. Both support reply drafts and engineering briefs share this budget. Cached support drafts do not consume it again. Failed provider calls count toward the limit because they may have been processed remotely. There is no automatic paid-provider fallback.
+
+The company analytics page shows today's used, remaining, successful and failed requests. AI usage days and request logs in platform admin record provider, model, purpose, user, result and token counts returned by the provider. They do not retain prompts, generated text, API keys or raw provider errors. These token counts are operational usage, not a price estimate or a replacement for the provider's billing dashboard.
+
+## Draft preservation
+
+Reply text, engineering edits, referral fields and comment text are kept in session storage for up to eight hours. Keys include company and user identity. Successful sending/saving clears the corresponding draft; signing out clears all app drafts. Drafts survive page reloads and navigation within the same browser tab. Closing the tab ends that storage session. Unsent comment image files need to be reselected after reopening; images already uploaded to the support ticket remain available on the server. If browser storage is unavailable, the UI preserves the in-memory draft but cannot restore it after closing the page.
+
+## Applying updates
+
+After schema changes, run `docker compose exec -T web python manage.py migrate`, then restart the long-running worker with `docker compose restart gmail-worker`. The web development server reloads code; the mail worker does not. Check the email intake indicator after a deployment. The Sync action imports mail and then refreshes list and conversation data; it is limited to two manual sync requests per minute per organization.

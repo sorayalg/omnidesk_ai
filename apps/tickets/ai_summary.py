@@ -7,7 +7,7 @@ from rest_framework.exceptions import APIException, ValidationError
 
 class SummaryUnavailable(APIException):
     status_code = 503
-    default_detail = "AI summary is unavailable. You can still write the referral manually."
+    default_detail = "AI draft is unavailable. You can continue writing manually."
     default_code = "ai_unavailable"
 
 
@@ -23,7 +23,7 @@ Omit passwords, tokens and unnecessary personal information. Maximum 12000 chara
 """
 
 
-def summarize(ticket, instructions=INSTRUCTIONS):
+def summarize(ticket, instructions=INSTRUCTIONS, actor=None, purpose="engineering_handoff"):
     provider = settings.AI_SUMMARY_PROVIDER
     key = settings.GEMINI_API_KEY if provider == "gemini" else settings.OPENAI_API_KEY if provider == "openai" else ""
     if not key:
@@ -41,6 +41,9 @@ def summarize(ticket, instructions=INSTRUCTIONS):
         messages.append(item)
     if not messages:
         raise ValidationError({"code": "empty_conversation"})
+    from .ai_usage import reserve
+    model = settings.GEMINI_SUMMARY_MODEL if provider == "gemini" else settings.OPENAI_SUMMARY_MODEL
+    log = reserve(ticket, actor, purpose, provider, model)
     try:
         content = json.dumps({"subject": ticket.subject, "messages": messages}, ensure_ascii=False)
         if provider == "gemini":
@@ -73,7 +76,18 @@ def summarize(ticket, instructions=INSTRUCTIONS):
                 for part in item.get("content", []) if part.get("type") == "output_text").strip()
         if not text or len(text) > 20000:
             raise ValueError("Invalid output")
-    except (requests.RequestException, ValueError, KeyError, TypeError, IndexError, AttributeError):
+    except (requests.RequestException, ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
         # Provider exceptions may contain credentials or customer content. Never echo them.
-        raise SummaryUnavailable() from None
+        log.status = "failed"
+        log.error_code = "rate_limited" if getattr(getattr(exc, "response", None), "status_code", None) == 429 else "provider_error"
+        log.save(update_fields=["status", "error_code"])
+        raise SummaryUnavailable({"code": "ai_rate_limited" if log.error_code == "rate_limited" else "ai_unavailable"}) from None
+    usage = payload.get("usageMetadata", {}) if provider == "gemini" else payload.get("usage", {})
+    def tokens(key):
+        value = usage.get(key, 0) if isinstance(usage, dict) else 0
+        return min(value, 100000000) if type(value) is int and value >= 0 else 0
+    log.status = "success"
+    log.input_tokens = tokens("promptTokenCount" if provider == "gemini" else "input_tokens")
+    log.output_tokens = tokens("candidatesTokenCount" if provider == "gemini" else "output_tokens")
+    log.save(update_fields=["status", "input_tokens", "output_tokens"])
     return {"description": text, "message_count": len(messages)}

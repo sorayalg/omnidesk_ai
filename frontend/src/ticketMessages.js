@@ -1,5 +1,21 @@
 const gettext = window.gettext || ((text) => text);
 export const ticketCopy = {
+  sync: gettext("Sync"),
+  refreshingInbox: gettext("Syncing email..."),
+  inboxRefreshed: gettext("Email checked. Ticket list refreshed."),
+  inboxRefreshPartial: gettext(
+    "Some mailboxes could not be synced. Available tickets have been refreshed; check email intake status.",
+  ),
+  inboxRefreshFailed: gettext(
+    "Email sync failed. Available tickets have been refreshed. Please try again.",
+  ),
+  inboxRefreshLimited: gettext(
+    "Please wait a moment before syncing email again. Available tickets have been refreshed.",
+  ),
+  inboxNoMailbox: gettext(
+    "Ticket list refreshed. No active mailbox is connected.",
+  ),
+
   awaiting_support_reply: gettext("Awaiting support reply"),
   awaiting_engineering_reply: gettext("Awaiting engineering reply"),
   awaiting_customer_reply: gettext("Awaiting customer reply"),
@@ -32,7 +48,7 @@ export const ticketCopy = {
   ticketAnalytics: gettext("Ticket analytics"),
   ticketViews: gettext("Ticket views"),
   inboxFilters: gettext("Inbox filters"),
-  awaitingReply: gettext("Awaiting reply"),
+  awaitingReply: gettext("Awaiting support reply"),
   companyAnalytics: gettext("Company analytics"),
   activityTrend: gettext("Activity trend"),
   periodChartNote: gettext(
@@ -133,7 +149,7 @@ export const ticketCopy = {
   ),
   inbox: gettext("Shared inbox"),
   conversations: gettext("Conversations"),
-  all: gettext("All tickets"),
+  all: gettext("Open conversations"),
   mine: gettext("Assigned to me"),
   unassigned: gettext("Unassigned"),
   assignee: gettext("Assignee"),

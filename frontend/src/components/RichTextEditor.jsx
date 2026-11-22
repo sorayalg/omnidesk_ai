@@ -6,12 +6,10 @@ import { TextStyleKit } from "@tiptap/extension-text-style";
 export function plainDocument(text = "") {
   return {
     type: "doc",
-    content: text
-      .split("\n")
-      .map((line) => ({
-        type: "paragraph",
-        ...(line ? { content: [{ type: "text", text: line }] } : {}),
-      })),
+    content: text.split("\n").map((line) => ({
+      type: "paragraph",
+      ...(line ? { content: [{ type: "text", text: line }] } : {}),
+    })),
   };
 }
 export default function RichTextEditor({
@@ -42,7 +40,7 @@ export default function RichTextEditor({
       onChange?.({ doc: editor.getJSON(), text: editor.getText() }),
   });
   useEffect(() => {
-    editor?.setEditable(!disabled);
+    editor?.setEditable(!disabled, false);
   }, [editor, disabled]);
   const state = useEditorState({
     editor,

@@ -54,3 +54,38 @@ class CalendarTests(MemberManagementSetup, TestCase):
     def test_rejects_insecure_meeting_link(self):
         data = {"title": "Meeting", "kind": "meeting", "starts_at": "2026-11-22T10:00:00Z", "ends_at": "2026-11-22T11:00:00Z", "meeting_url": "http://example.com"}
         self.assertEqual(self.client.post(reverse("calendar:list"), data, format="json").status_code, 400)
+
+    def test_google_connection_is_per_member_and_oauth_state_required(self):
+        from .models import GoogleCalendarConnection
+        member = self.member("googlemember@example.com")
+        GoogleCalendarConnection.objects.create(owner=self.admin, organization=self.organization, encrypted_credentials="ciphertext")
+        self.client.force_login(member)
+        self.assertFalse(self.client.get(reverse("calendar:google-status")).data["connected"])
+        response = self.client.get(reverse("calendar:google-callback"), {"state": "wrong", "code": "test"})
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(GoogleCalendarConnection.objects.filter(owner=member).exists())
+
+    def test_google_meet_only_available_to_owner(self):
+        member = self.member("member@example.com")
+        data = {"title": "Meeting", "kind": "meeting", "starts_at": "2026-11-22T10:00:00Z", "ends_at": "2026-11-22T11:00:00Z"}
+        event = self.client.post(reverse("calendar:list"), data, format="json").data
+        self.client.force_login(member)
+        response = self.client.post(reverse("calendar:google-meet", args=[event["id"]]), {}, format="json")
+        self.assertEqual(response.status_code, 404)
+
+    def test_google_meet_creation_is_retryable_and_keeps_provider_id(self):
+        from unittest.mock import MagicMock, patch
+        from .models import GoogleCalendarConnection, CalendarEvent
+        GoogleCalendarConnection.objects.create(owner=self.admin, organization=self.organization, encrypted_credentials="ciphertext")
+        data = {"title": "Planning", "kind": "meeting", "starts_at": "2026-11-22T10:00:00Z", "ends_at": "2026-11-22T11:00:00Z"}
+        event = self.client.post(reverse("calendar:list"), data, format="json").data
+        client = MagicMock()
+        client.get.return_value.status_code = 404
+        client.post.return_value.json.return_value = {"hangoutLink": "https://meet.google.com/abc-defg-hij"}
+        with patch("apps.calendar.google.session", return_value=client):
+            response = self.client.post(reverse("calendar:google-meet", args=[event["id"]]), {}, format="json")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data["meeting_url"], "https://meet.google.com/abc-defg-hij")
+            self.assertTrue(CalendarEvent.objects.get(pk=event["id"]).google_event_id)
+            self.client.post(reverse("calendar:google-meet", args=[event["id"]]), {}, format="json")
+            self.assertEqual(client.post.call_count, 1)

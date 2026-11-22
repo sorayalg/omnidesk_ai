@@ -192,3 +192,9 @@ GEMINI_SUMMARY_MODEL = os.environ.get("GEMINI_SUMMARY_MODEL", "gemini-3.5-flash-
 
 # A screenshot is limited to 5 MB (base64 adds approximately one third).
 DATA_UPLOAD_MAX_MEMORY_SIZE = 8 * 1024 * 1024
+
+# Separate per-user calendar connection; credentials can share the existing OAuth client.
+GOOGLE_CALENDAR_CLIENT_ID = os.getenv("GOOGLE_CALENDAR_CLIENT_ID", GMAIL_CLIENT_ID)
+GOOGLE_CALENDAR_CLIENT_SECRET = os.getenv("GOOGLE_CALENDAR_CLIENT_SECRET", GMAIL_CLIENT_SECRET)
+GOOGLE_CALENDAR_TOKEN_ENCRYPTION_KEY = os.getenv("GOOGLE_CALENDAR_TOKEN_ENCRYPTION_KEY", GMAIL_TOKEN_ENCRYPTION_KEY)
+GOOGLE_CALENDAR_REDIRECT_URI = os.getenv("GOOGLE_CALENDAR_REDIRECT_URI", "http://localhost:8001/api/calendar/google/callback/")

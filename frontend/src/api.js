@@ -47,6 +47,10 @@ export function createApi(urls, fetcher = (...args) => fetch(...args)) {
   }
 
   return {
+    calendarGoogleStatus: async () => (await request(`${urls.calendar}google/`)).json(),
+    calendarGoogleConnect: async () => (await mutation(`${urls.calendar}google/connect/`, {})).json(),
+    calendarGoogleDisconnect: async () => { await mutation(`${urls.calendar}google/`, {}, "DELETE"); },
+    calendarGoogleMeet: async (id) => (await mutation(`${urls.calendar}${id}/google-meet/`, {})).json(),
     calendarMembers: async () => (await request(`${urls.calendar}members/`)).json(),
     calendarInvitations: async () => (await request(`${urls.calendar}invitations/`)).json(),
     respondCalendarInvitation: async (id, status) => (await mutation(`${urls.calendar}invitations/${id}/`, { status })).json(),

@@ -38,6 +38,8 @@ export default function CalendarPage({ api, config }) {
   );
   const [events, setEvents] = useState([]);
   const [members, setMembers] = useState([]);
+  const [google, setGoogle] = useState(null);
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [invitations, setInvitations] = useState([]);
   const [invitees, setInvitees] = useState([]);
   const [form, setForm] = useState(null);
@@ -49,6 +51,12 @@ export default function CalendarPage({ api, config }) {
   const [notificationPermission, setNotificationPermission] = useState(() => typeof Notification === "undefined" ? "unsupported" : Notification.permission);
 
   useEffect(() => {
+    const result = new URLSearchParams(window.location.search).get("google");
+    if (result === "failed") setMessage("Google connection failed or was cancelled. Please try again.");
+    if (result) window.history.replaceState(null, "", window.location.pathname + window.location.hash);
+  }, []);
+
+  useEffect(() => {
     if (!account?.can_access_workspace) return;
     let active = true;
     setLoadingEvents(true);
@@ -58,7 +66,6 @@ export default function CalendarPage({ api, config }) {
       .then((data) => {
         if (active) {
           setEvents(data.results);
-          setMessage("");
         }
       })
       .catch(() => {
@@ -75,10 +82,32 @@ export default function CalendarPage({ api, config }) {
   useEffect(() => {
     if (!account?.can_access_workspace) return;
     let active = true;
+    api.calendarGoogleStatus().then((data) => { if (active) setGoogle(data); }).catch(() => { if (active) setMessage("Could not check Google connection."); });
     api.calendarMembers().then((data) => { if (active) setMembers(data.results); }).catch(() => { if (active) setMessage("Could not load team members."); });
     api.calendarInvitations().then((data) => { if (active) setInvitations(data.results); }).catch(() => { if (active) setMessage("Could not load meeting invitations."); });
     return () => { active = false; };
   }, [api, account?.can_access_workspace, revision]);
+
+  async function connectGoogle() {
+    setGoogleBusy(true);
+    try { const data = await api.calendarGoogleConnect(); window.location.assign(data.url); }
+    catch { setMessage("Could not connect Google. Check the Google Calendar configuration."); setGoogleBusy(false); }
+  }
+  async function disconnectGoogle() {
+    if (!window.confirm("Disconnect your Google Calendar?")) return;
+    setGoogleBusy(true);
+    try { await api.calendarGoogleDisconnect(); setGoogle({ ...google, connected: false }); }
+    catch { setMessage("Could not disconnect Google Calendar."); } finally { setGoogleBusy(false); }
+  }
+  async function createMeet() {
+    setGoogleBusy(true); setMessage("");
+    try {
+      const result = await api.calendarGoogleMeet(form.id);
+      if (result.status === "ready") { setForm({ ...form, meeting_url: result.meeting_url }); refresh(n => n + 1); }
+      else setMessage("Google is preparing your meeting. Try Generate Google Meet again in a few seconds.");
+    } catch { setMessage("Could not create Google Meet. Check your connection and try again."); }
+    finally { setGoogleBusy(false); }
+  }
 
   async function respondInvitation(id, status) {
     try { await api.respondCalendarInvitation(id, status); refresh((n) => n + 1); }
@@ -209,6 +238,7 @@ export default function CalendarPage({ api, config }) {
                   <Icon name="plus" className="size-4" /> New event
                 </button>
               </header>
+              {google && <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm"><span>{google.connected ? "Google Calendar connected" : google.configured ? "Connect Google to create Meet links" : "Google Calendar is not configured by the administrator"}</span>{google.configured && <button type="button" disabled={googleBusy} className="btn-secondary" onClick={google.connected ? disconnectGoogle : connectGoogle}>{google.connected ? "Disconnect Google" : "Connect Google"}</button>}</div>}
               {invitations.length > 0 && <section className="rounded-xl border border-blue-200 bg-blue-50 p-4"><h2 className="font-semibold text-slate-900">Meeting invitations</h2><div className="mt-3 space-y-3">{invitations.map((invitation) => <div key={invitation.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-white p-3"><div><p className="font-medium">{invitation.event.title}</p><p className="text-sm text-slate-500">{invitation.organizer} ? {new Date(invitation.event.starts_at).toLocaleString()}</p></div><div className="flex gap-2"><button className="btn-secondary" onClick={() => respondInvitation(invitation.id, "declined")}>Decline</button><button className="btn-primary" onClick={() => respondInvitation(invitation.id, "accepted")}>Accept</button></div></div>)}</div></section>}
               <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">
                 <button type="button" className="font-semibold text-brand-700 hover:underline" onClick={async () => { const ready = await unlockReminderSound(); setSoundMessage(ready && playReminderSound() ? "Reminder sound is ready in this tab." : "Sound is unavailable. Check your browser and device settings."); }}>Test reminder sound</button>
@@ -472,7 +502,7 @@ export default function CalendarPage({ api, config }) {
                       </fieldset>
                     ))}
                     {form.kind === "meeting" && <>
-                      <label className="sm:col-span-2">Meeting link<input type="url" maxLength="2048" placeholder="https://meet.google.com/..." className={field} value={form.meeting_url || ""} onChange={(e) => setForm({ ...form, meeting_url: e.target.value })} /><span className="mt-1 block text-xs font-normal text-slate-500">Use a secure HTTPS link from your meeting provider.</span>{form.meeting_url && /^https:\/\//i.test(form.meeting_url) && <a href={form.meeting_url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block text-brand-700 underline">Join meeting</a>}</label>
+                      <label className="sm:col-span-2">Meeting link<input type="url" maxLength="2048" placeholder="https://meet.google.com/..." className={field} value={form.meeting_url || ""} onChange={(e) => setForm({ ...form, meeting_url: e.target.value })} /><span className="mt-1 block text-xs font-normal text-slate-500">Use a secure HTTPS link from your meeting provider.</span>{google?.connected && form.id && !form.meeting_url && <button type="button" disabled={googleBusy} className="btn-secondary mt-2" onClick={createMeet}>{googleBusy ? "Creating..." : "Generate Google Meet"}</button>}{google?.connected && !form.id && <span className="mt-1 block text-xs font-normal text-slate-500">Save the event first, then open it to generate a Google Meet link. Changes made later are not synced to Google Calendar.</span>}{form.meeting_url && /^https:\/\//i.test(form.meeting_url) && <a href={form.meeting_url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block text-brand-700 underline">Join meeting</a>}</label>
                       <fieldset className="mt-5 sm:col-span-2"><legend className="text-sm font-medium text-slate-700">Invite team members</legend><p className="mt-1 text-xs text-slate-500">They can accept or decline this invitation.</p><div className="mt-2 max-h-44 overflow-y-auto rounded-lg border border-slate-200 p-2">{members.length ? members.map((member) => <label key={member.id} className="!my-0 flex items-center gap-2 rounded p-2 hover:bg-slate-50"><input type="checkbox" checked={invitees.includes(member.id)} onChange={(e) => setInvitees(e.target.checked ? [...invitees, member.id] : invitees.filter((id) => id !== member.id))} />{member.name}{form.invitations?.find((i) => i.id === member.id) && <span className="ms-auto text-xs text-slate-500">{form.invitations.find((i) => i.id === member.id).status}</span>}</label>) : <p className="p-2 text-sm text-slate-500">No other active members.</p>}</div></fieldset>
                     </>}
                     <label>

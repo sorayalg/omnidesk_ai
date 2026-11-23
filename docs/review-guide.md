@@ -33,6 +33,8 @@ Abbreviated paths in each row share the directory of the first fully qualified f
 
 ## Recorded verification
 
+After completing invitation onboarding and member removal on November 23, 2026, the final application passed **274 backend tests with no failures and 10 skipped**, **21 frontend tests**, the **Vite build**, and a real-browser check that accepts an invitation, creates an account, and signs in. The migration consistency check reported no pending model changes. The previously uncommitted membership and invitation changes are now included.
+
 The merged application prepared for `main` was checked separately on November 23, 2026: **272 backend tests run with no failures and 10 skipped**, **21 frontend tests passed**, and the **Vite build succeeded**. The smaller backend count compared with the working-tree snapshot below reflects the uncommitted development changes excluded from this merge.
 
 On November 23, 2026, checks against the local development working tree produced:

@@ -1,10 +1,18 @@
 # OmniDesk AI
 
+> **Code review:** The current application is on the [feat/ticket-analytics branch](https://github.com/sorayalg/omnidesk_ai/tree/feat/ticket-analytics). The default branch contains an earlier application version. Use the linked branch for the code, setup instructions, screenshots, and walkthrough.
+
 **A collaborative support workspace that connects customer email, engineering work, and team scheduling.**
 
 OmniDesk AI is a full-stack web application for organizations that handle customer requests through email. It brings incoming conversations into a shared ticket inbox, helps support staff coordinate replies, and lets them refer technical issues to engineers without losing the original customer context.
 
 The project combines a Django REST backend with a React interface, PostgreSQL for persistent data, and Redis for browser presence. Optional integrations connect Gmail, Google Calendar, Google Meet, and an AI provider.
+
+**Review this project:** [Screenshots and walkthrough](https://github.com/sorayalg/omnidesk_ai/blob/feat/ticket-analytics/docs/product-tour.md) Â· [Architecture and design decisions](https://github.com/sorayalg/omnidesk_ai/blob/feat/ticket-analytics/docs/architecture.md) Â· [Validation and review guide](https://github.com/sorayalg/omnidesk_ai/blob/feat/ticket-analytics/docs/review-guide.md)
+
+![OmniDesk engineering board with fictional demonstration tickets](https://github.com/sorayalg/omnidesk_ai/blob/feat/ticket-analytics/docs/media/engineering-board.png)
+
+*The real application, captured locally with synthetic data. No customer data or live service credentials are included.*
 
 ## The problem it addresses
 
@@ -188,12 +196,12 @@ The application does not include shared service credentials. Configure each inte
 
 | Integration | Setup guide |
 | --- | --- |
-| Gmail support inbox and background synchronization | [Gmail ticketing](docs/gmail-ticketing.md) |
-| Google Calendar and Google Meet | [Google Calendar](docs/google-calendar.md) |
-| AI drafts, providers, and request budgets | [Engineering AI](docs/engineering-ai.md) |
-| Engineering board, planning, and read tracking | [Engineering planning](docs/engineering-planning.md) |
-| Subscription administration | [Subscriptions](apps/subscriptions/README.md) |
-| Frontend development and checks | [Frontend](frontend/README.md) |
+| Gmail support inbox and background synchronization | [Gmail ticketing](https://github.com/sorayalg/omnidesk_ai/blob/feat/ticket-analytics/docs/gmail-ticketing.md) |
+| Google Calendar and Google Meet | [Google Calendar](https://github.com/sorayalg/omnidesk_ai/blob/feat/ticket-analytics/docs/google-calendar.md) |
+| AI drafts, providers, and request budgets | [Engineering AI](https://github.com/sorayalg/omnidesk_ai/blob/feat/ticket-analytics/docs/engineering-ai.md) |
+| Engineering board, planning, and read tracking | [Engineering planning](https://github.com/sorayalg/omnidesk_ai/blob/feat/ticket-analytics/docs/engineering-planning.md) |
+| Subscription administration | [Subscriptions](https://github.com/sorayalg/omnidesk_ai/blob/feat/ticket-analytics/apps/subscriptions/README.md) |
+| Frontend development and checks | [Frontend](https://github.com/sorayalg/omnidesk_ai/blob/feat/ticket-analytics/frontend/README.md) |
 
 ## Suggested evaluation walkthrough
 

@@ -25,6 +25,7 @@ class CustomUser(AbstractUser):
         max_length=20, choices=AccountType.choices, default=AccountType.ORGANIZATION,
     )
     is_active = models.BooleanField(default=False)
+    removed_at = models.DateTimeField(null=True, blank=True, editable=False)
     email_verified_at = models.DateTimeField(null=True, blank=True, editable=False)
     session_version = models.PositiveBigIntegerField(default=0, editable=False)
     organization = models.ForeignKey(
@@ -43,6 +44,7 @@ class CustomUser(AbstractUser):
 
     class Meta(AbstractUser.Meta):
         constraints = [
+            models.CheckConstraint(condition=models.Q(removed_at__isnull=True) | models.Q(is_active=False), name="accounts_removed_user_inactive"),
             models.UniqueConstraint(Lower("email"), name="accounts_user_email_ci_unique"),
             models.UniqueConstraint(
                 fields=["is_superuser"], condition=models.Q(is_superuser=True),

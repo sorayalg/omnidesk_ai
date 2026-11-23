@@ -23,12 +23,13 @@ class InvitationDeliveryError(Exception):
 
 
 def send_invitation_email(invitation, token):
-    url = settings.PUBLIC_BASE_URL.rstrip("/") + reverse("invitations:accept")
+    url = settings.PUBLIC_BASE_URL.rstrip("/") + reverse("invitation-page")
     url += "?" + urlencode({"token": token})
+    inviter = " ".join(invitation.invited_by.get_full_name().split()) or invitation.invited_by.email
     try:
         delivered = send_mail(
             "Your OmniDesk AI invitation",
-            f"You have been invited to join {invitation.organization.name}.\n\n"
+            f"{inviter} has invited you to join {invitation.organization.name}.\n\n"
             f"Review your invitation: {url}\n\n"
             f"Expires at: {invitation.expires_at.isoformat()}\n\n"
             "If you did not expect this invitation, you can ignore this email.",

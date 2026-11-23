@@ -1,5 +1,7 @@
 """Organization-scoped member changes serialized on the organization row."""
 from functools import partial
+import uuid
+from django.utils import timezone
 
 from django.db import transaction
 
@@ -22,7 +24,7 @@ def update_member(*, actor, member_id, role=None, is_active=None):
     _, organization = lock_admin_organization(actor)
     member = CustomUser.objects.select_for_update().filter(
         pk=member_id, organization=organization, account_type=CustomUser.AccountType.ORGANIZATION,
-        is_staff=False, is_superuser=False,
+        is_staff=False, is_superuser=False, removed_at__isnull=True,
     ).first()
     if member is None:
         raise MemberChangeError("member_not_found", "Member not found.")
@@ -61,3 +63,25 @@ def update_member(*, actor, member_id, role=None, is_active=None):
     member.full_clean()
     member.save(update_fields=fields)
     return member
+
+
+@transaction.atomic
+def remove_member(*, actor, member_id):
+    actor, organization = lock_admin_organization(actor)
+    member = CustomUser.objects.select_for_update().filter(pk=member_id, organization=organization, account_type=CustomUser.AccountType.ORGANIZATION, is_staff=False, is_superuser=False, removed_at__isnull=True).first()
+    if member is None:
+        raise MemberChangeError("member_not_found", "Member not found.")
+    if member.pk == actor.pk:
+        raise MemberChangeError("remove_self", "You cannot remove your own account.")
+    if member.role == CustomUser.Role.ADMIN and member.is_active and member.email_verified_at and not CustomUser.objects.filter(organization=organization, account_type=CustomUser.AccountType.ORGANIZATION, role=CustomUser.Role.ADMIN, is_active=True, email_verified_at__isnull=False, is_staff=False, is_superuser=False, removed_at__isnull=True).exclude(pk=member.pk).exists():
+        raise MemberChangeError("last_admin", "Keep at least one active administrator.")
+    old_version = member.session_version
+    member.email = f"removed-{uuid.uuid4().hex}@invalid.example"
+    member.is_active = False
+    member.removed_at = timezone.now()
+    member.session_version += 1
+    member.set_unusable_password()
+    member.save(update_fields=["email", "is_active", "removed_at", "session_version", "password"])
+    from apps.calendar.models import GoogleCalendarConnection
+    GoogleCalendarConnection.objects.filter(owner=member).delete()
+    transaction.on_commit(partial(clear_member_presence, organization.pk, member.pk, old_version))

@@ -20,7 +20,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import CustomUser
-from .member_services import MemberChangeError, update_member
+from .member_services import MemberChangeError, update_member, remove_member
 from .devices import device_type
 from .permissions import HasActiveOrganization, IsOrganizationAdmin
 from .presence import end_session, heartbeat, member_presence
@@ -129,7 +129,7 @@ class OrganizationMemberListView(SessionAccountView):
         # The organization always comes from the authenticated session.
         members = CustomUser.objects.filter(
             organization_id=request.user.organization_id,
-            account_type=CustomUser.AccountType.ORGANIZATION,
+            account_type=CustomUser.AccountType.ORGANIZATION, removed_at__isnull=True,
         ).only(
             "id", "first_name", "last_name", "email", "role", "is_active",
             "email_verified_at", "last_login", "session_version",
@@ -142,7 +142,15 @@ class OrganizationMemberListView(SessionAccountView):
 
 class OrganizationMemberUpdateView(SessionAccountView):
     permission_classes = [IsOrganizationAdmin]
-    http_method_names = ["patch", "options"]
+    http_method_names = ["patch", "delete", "options"]
+
+    def delete(self, request, member_id):
+        try:
+            remove_member(actor=request.user, member_id=member_id)
+        except MemberChangeError as error:
+            code = 404 if error.code == "member_not_found" else 409
+            return Response({"code": error.code, "detail": error.detail}, status=code)
+        return Response(status=204)
 
     def patch(self, request, member_id):
         serializer = UpdateMemberSerializer(data=request.data)

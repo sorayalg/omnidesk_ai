@@ -7,10 +7,9 @@ from django.db.models.functions import Trim
 from django.db.models.lookups import Exact
 
 
-TIMEZONE_CHOICES = [
-    (timezone_name, timezone_name)
-    for timezone_name in sorted(available_timezones())
-]
+def timezone_choices():
+    """Resolve host timezone data without serializing it into every migration."""
+    return [(name, name) for name in sorted(available_timezones())]
 
 
 def validate_timezone(value):
@@ -31,7 +30,7 @@ class Organization(models.Model):
     timezone = models.CharField(
         max_length=64,
         default="UTC",
-        choices=TIMEZONE_CHOICES,
+        choices=timezone_choices,
         validators=[validate_timezone],
     )
     created_at = models.DateTimeField(auto_now_add=True)

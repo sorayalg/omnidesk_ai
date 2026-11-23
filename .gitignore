@@ -9,3 +9,6 @@ staticfiles/
 media/
 frontend/node_modules/
 apps/accounts/static/accounts/frontend/
+
+# Standalone hosted showcase has its own source repository.
+/showcase/

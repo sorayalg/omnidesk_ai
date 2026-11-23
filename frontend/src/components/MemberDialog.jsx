@@ -66,6 +66,37 @@ export default function MemberDialog({
       setBusy(false);
     }
   }
+  async function remove() {
+    if (
+      lock.current ||
+      !window.confirm(
+        `Remove ${member.email}? Their access will be revoked and their work history retained. You can invite this email again as a new account.`,
+      )
+    )
+      return;
+    lock.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await api.removeMember(member.id);
+      onSaved({ ...member, removed: true });
+    } catch (failure) {
+      if (failure.status === 401 || failure.status === 403) {
+        onDenied();
+        return;
+      }
+      setError(
+        failure.code === "remove_self"
+          ? "You cannot remove your own account."
+          : failure.code === "last_admin"
+            ? copy.lastAdminError
+            : "Could not remove this member. Please try again.",
+      );
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
   return (
     <dialog
       ref={dialogRef}
@@ -148,6 +179,14 @@ export default function MemberDialog({
           {busy ? copy.savingMember : copy.saveMember}
         </button>
       </form>
+      <button
+        type="button"
+        onClick={remove}
+        disabled={busy}
+        className="mt-4 w-full rounded-lg border border-red-200 px-4 py-2 text-sm font-semibold text-red-700 hover:bg-red-50"
+      >
+        Remove member
+      </button>
     </dialog>
   );
 }

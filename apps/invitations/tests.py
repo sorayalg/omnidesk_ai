@@ -100,6 +100,7 @@ class InvitationAPITests(TestCase):
         self.assertEqual(message.to, ["agent@example.com"])
         self.assertEqual(message.from_email, "invites@omnidesk.example")
         self.assertIn(self.organization.name, message.body)
+        self.assertIn(self.admin.get_full_name().strip() or self.admin.email, message.body)
         invitation = Invitation.objects.get(pk=response.data["id"])
         self.assertIn(invitation.expires_at.isoformat(), message.body)
         url = next(word for word in message.body.split() if word.startswith("https://"))
@@ -107,14 +108,15 @@ class InvitationAPITests(TestCase):
         self.assertEqual(parsed.netloc, "omnidesk.example")
         self.assertEqual(parse_qs(parsed.query)["token"], [response.data["token"]])
         public_client = APIClient()
-        preview = public_client.get(parsed.path + "?" + parsed.query)
+        self.assertEqual(parsed.path, reverse("invitation-page"))
+        preview = public_client.get(reverse("invitations:accept") + "?" + parsed.query)
         self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview["Cache-Control"], "no-store")
         self.assertEqual(preview["Referrer-Policy"], "no-referrer")
         self.assertNotIn("token", preview.data)
         invitation.refresh_from_db()
         self.assertEqual(invitation.status, Invitation.Status.PENDING)
-        self.assertEqual(public_client.get(parsed.path, {"token": "invalid"}).status_code, 400)
+        self.assertEqual(public_client.get(reverse("invitations:accept"), {"token": "invalid"}).status_code, 400)
 
     def test_delivery_failure_rolls_back_invitation_and_allows_retry(self):
         for outcome in ({"side_effect": RuntimeError("private SMTP details")}, {"return_value": 0}):
@@ -135,7 +137,7 @@ class InvitationAPITests(TestCase):
         parsed = urlsplit(link)
         token = parse_qs(parsed.query)["token"][0]
         member = APIClient(enforce_csrf_checks=True)
-        preview = member.get(parsed.path + "?" + parsed.query)
+        preview = member.get(reverse("invitations:accept") + "?" + parsed.query)
         self.assertEqual(preview.status_code, 200, preview.data)
         payload = {"token": token, "first_name": "New", "last_name": "Agent", "password": "Unique-strong-827!"}
         accepted = member.post(reverse("invitations:accept"), payload, format="json")

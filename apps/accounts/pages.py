@@ -20,6 +20,7 @@ def render_account_page(request, page):
         ))
     titles = {
         "login": _("Sign in | OmniDesk"),
+        "invitation": _("Accept invitation | OmniDesk"),
         "account": _("My account | OmniDesk"),
         "dashboard": _("Admin dashboard | OmniDesk"),
         "tickets": _("Tickets | OmniDesk"),
@@ -43,6 +44,7 @@ def render_account_page(request, page):
             "members": reverse("accounts:members"),
             "presence": reverse("accounts:presence"),
             "invitations": reverse("invitations:list-create"),
+            "acceptInvitation": reverse("invitations:accept"),
             "workspace": reverse("workspace"),
             "dashboard": reverse("dashboard"),
             "loginPage": reverse("login"),
@@ -146,3 +148,9 @@ def calendar_page(request):
     if not HasActiveOrganization().has_permission(request, None):
         raise PermissionDenied
     return render_account_page(request, "calendar")
+
+
+@never_cache
+@require_GET
+def invitation_page(request):
+    return render_account_page(request, "invitation")

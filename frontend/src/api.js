@@ -47,18 +47,47 @@ export function createApi(urls, fetcher = (...args) => fetch(...args)) {
   }
 
   return {
-    calendarGoogleStatus: async () => (await request(`${urls.calendar}google/`)).json(),
-    calendarGoogleConnect: async () => (await mutation(`${urls.calendar}google/connect/`, {})).json(),
-    calendarGoogleDisconnect: async () => { await mutation(`${urls.calendar}google/`, {}, "DELETE"); },
-    calendarGoogleMeet: async (id) => (await mutation(`${urls.calendar}${id}/google-meet/`, {})).json(),
-    calendarMembers: async () => (await request(`${urls.calendar}members/`)).json(),
-    calendarInvitations: async () => (await request(`${urls.calendar}invitations/`)).json(),
-    respondCalendarInvitation: async (id, status) => (await mutation(`${urls.calendar}invitations/${id}/`, { status })).json(),
-    inviteCalendarMembers: async (id, members) => (await mutation(`${urls.calendar}${id}/invite/`, { members })).json(),
-    calendarEvents: async (start, end) => (await request(`${urls.calendar}?${new URLSearchParams({ start, end })}`)).json(),
-    createCalendarEvent: async (data) => (await mutation(`${urls.calendar}`, data)).json(),
-    updateCalendarEvent: async (id, data) => (await mutation(`${urls.calendar}${id}/`, data, "PATCH")).json(),
-    deleteCalendarEvent: async (id) => { await mutation(`${urls.calendar}${id}/`, {}, "DELETE"); },
+    previewInvitation: async (token) =>
+      (
+        await request(
+          `${urls.acceptInvitation}?${new URLSearchParams({ token })}`,
+        )
+      ).json(),
+    acceptInvitation: async (data) => {
+      await request(urls.acceptInvitation, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      });
+    },
+    calendarGoogleStatus: async () =>
+      (await request(`${urls.calendar}google/`)).json(),
+    calendarGoogleConnect: async () =>
+      (await mutation(`${urls.calendar}google/connect/`, {})).json(),
+    calendarGoogleDisconnect: async () => {
+      await mutation(`${urls.calendar}google/`, {}, "DELETE");
+    },
+    calendarGoogleMeet: async (id) =>
+      (await mutation(`${urls.calendar}${id}/google-meet/`, {})).json(),
+    calendarMembers: async () =>
+      (await request(`${urls.calendar}members/`)).json(),
+    calendarInvitations: async () =>
+      (await request(`${urls.calendar}invitations/`)).json(),
+    respondCalendarInvitation: async (id, status) =>
+      (await mutation(`${urls.calendar}invitations/${id}/`, { status })).json(),
+    inviteCalendarMembers: async (id, members) =>
+      (await mutation(`${urls.calendar}${id}/invite/`, { members })).json(),
+    calendarEvents: async (start, end) =>
+      (
+        await request(`${urls.calendar}?${new URLSearchParams({ start, end })}`)
+      ).json(),
+    createCalendarEvent: async (data) =>
+      (await mutation(`${urls.calendar}`, data)).json(),
+    updateCalendarEvent: async (id, data) =>
+      (await mutation(`${urls.calendar}${id}/`, data, "PATCH")).json(),
+    deleteCalendarEvent: async (id) => {
+      await mutation(`${urls.calendar}${id}/`, {}, "DELETE");
+    },
     engineeringLabels: async () =>
       (await request(`${urls.tickets}engineering/labels/`)).json(),
     createEngineeringLabel: async (data) =>
@@ -298,6 +327,9 @@ export function createApi(urls, fetcher = (...args) => fetch(...args)) {
     },
     listMembers: async (page, signal) =>
       (await request(`${urls.members}?page=${page}`, { signal })).json(),
+    removeMember: async (id) => {
+      await mutation(`${urls.members}${id}/`, {}, "DELETE");
+    },
     updateMember: async (id, changes) =>
       (
         await mutation(

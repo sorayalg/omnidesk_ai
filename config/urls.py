@@ -23,6 +23,7 @@ urlpatterns = [
     path("jsi18n/", JavaScriptCatalog.as_view(packages=["apps.accounts"]), name="javascript-catalog"),
     path("", pages.workspace_page, name="workspace"),
     path("login/", pages.login_page, name="login"),
+    path("join/", pages.invitation_page, name="invitation-page"),
     path("dashboard/", pages.dashboard_page, name="dashboard"),
     path("tickets/", pages.tickets_page, name="tickets-page"),
     path("engineering/", pages.engineering_page, name="engineering-page"),

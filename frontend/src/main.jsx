@@ -3,6 +3,7 @@ import { Component } from "react";
 import { createRoot } from "react-dom/client";
 import { createApi } from "./api";
 import Login from "./pages/Login";
+import AcceptInvitation from "./pages/AcceptInvitation";
 import Account from "./pages/Account";
 import Dashboard from "./pages/Dashboard";
 import TicketsPage from "./pages/Tickets";
@@ -37,6 +38,7 @@ const config = JSON.parse(document.getElementById("app-config").textContent);
 const api = createApi(config.urls);
 const Page = {
   login: Login,
+  invitation: AcceptInvitation,
   account: Account,
   dashboard: Dashboard,
   tickets: TicketsPage,

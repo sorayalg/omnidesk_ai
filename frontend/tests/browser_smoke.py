@@ -54,6 +54,36 @@ class SerialBrowserHandler(StaticFilesHandler):
 
 class FrontendBrowserTests(StaticLiveServerTestCase):
     static_handler = SerialBrowserHandler
+
+    def test_public_invitation_form_creates_account(self):
+        from apps.invitations.services import create_invitation
+        invitation, token = create_invitation(
+            actor=self.admin, email="new-member@example.com", role="agent",
+        )
+        with sync_playwright() as playwright:
+            browser = self.launch(playwright)
+            page = browser.new_page()
+            page.goto(self.live_server_url + "/join/?token=" + token)
+            expect(page.get_by_role("heading", name="Join your team")).to_be_visible()
+            expect(page.get_by_label("First name")).to_be_visible()
+            self.assertNotIn(token, page.url)
+            page.get_by_label("First name").fill("Jordan")
+            page.get_by_label("Last name").fill("Lee")
+            page.get_by_label("Password", exact=True).fill("Unique-strong-827!")
+            page.get_by_label("Confirm password", exact=True).fill("Unique-strong-827!")
+            page.get_by_role("button", name="Create account", exact=True).click()
+            expect(page.get_by_text("Your account is ready.", exact=False)).to_be_visible()
+            page.get_by_role("link", name="Go to sign in").click()
+            page.wait_for_url("**/login/")
+            page.get_by_label("Work email").fill(invitation.email)
+            page.get_by_label("Password", exact=True).fill("Unique-strong-827!")
+            page.get_by_role("button", name="Sign in", exact=True).click()
+            page.wait_for_url(self.live_server_url + "/")
+            browser.close()
+        member = CustomUser.objects.get(email=invitation.email)
+        self.assertTrue(member.is_active)
+        self.assertEqual(member.organization_id, self.organization.pk)
+
     def test_board_collaboration_labels_colors_and_card_dialog(self):
         from apps.tickets.models import GmailMailbox,Ticket,EngineeringTicket
         staff=CustomUser.objects.create_user("collab-support@example.com","Strong-pass-927!",first_name="Casey",organization=self.organization,role="agent",is_active=True,email_verified_at=timezone.now())

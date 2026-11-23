@@ -210,3 +210,30 @@ class ConcurrentAdminChangeTests(MemberManagementSetup, TransactionTestCase):
             results = list(executor.map(demote, [self.admin.pk, second.pk]))
         self.assertCountEqual(results, ["updated", "last_admin"])
         self.assertEqual(CustomUser.objects.filter(organization=self.organization, role="admin", is_active=True).count(), 1)
+
+
+class RemoveMemberTests(MemberManagementSetup, TestCase):
+    def test_remove_preserves_identity_and_allows_reinvitation(self):
+        from apps.invitations.services import create_invitation
+        from apps.calendar.models import CalendarEvent, GoogleCalendarConnection
+        member = self.member("test@example.com")
+        event = CalendarEvent.objects.create(owner=member, organization=self.organization, title="Private", kind="task", starts_at=timezone.now(), ends_at=timezone.now() + timedelta(hours=1))
+        GoogleCalendarConnection.objects.create(owner=member, organization=self.organization, encrypted_credentials="encrypted")
+        response = self.client.delete(self.url(member))
+        self.assertEqual(response.status_code, 204)
+        member.refresh_from_db()
+        self.assertFalse(member.is_active)
+        self.assertIsNotNone(member.removed_at)
+        self.assertFalse(member.has_usable_password())
+        self.assertTrue(CalendarEvent.objects.filter(pk=event.pk, owner=member).exists())
+        self.assertFalse(GoogleCalendarConnection.objects.filter(owner=member).exists())
+        self.assertNotIn(member.pk, [row["id"] for row in self.client.get(reverse("accounts:members")).data["results"]])
+        invitation, _ = create_invitation(actor=self.admin, email="test@example.com", role="agent")
+        self.assertEqual(invitation.email, "test@example.com")
+        self.assertEqual(self.client.patch(self.url(member), {"is_active": True}, format="json").status_code, 404)
+
+    def test_cannot_remove_self_or_other_organization_member(self):
+        self.assertEqual(self.client.delete(self.url(self.admin)).status_code, 409)
+        other = Organization.objects.create(name="Other")
+        member = self.member("other@example.com", organization=other)
+        self.assertEqual(self.client.delete(self.url(member)).status_code, 404)

@@ -102,7 +102,11 @@ export default function Members({
       return;
     }
     setEditing(null);
-    setNotice(copy.memberUpdated);
+    setNotice(
+      member.removed
+        ? "Member removed. You can invite their email again."
+        : copy.memberUpdated,
+    );
     refresh();
   }
   return (

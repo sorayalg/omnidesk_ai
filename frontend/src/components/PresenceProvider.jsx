@@ -14,7 +14,7 @@ export function PresenceProvider({ api, config, children }) {
   const stopRef = useRef(() => {});
   const stop = useCallback(() => stopRef.current(), []);
   useEffect(() => {
-    if (config.page === "login") return;
+    if (["login", "invitation"].includes(config.page)) return;
     stopRef.current = startPresence(api.heartbeat, {
       interval: config.presenceInterval,
     });

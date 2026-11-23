@@ -50,7 +50,15 @@ both, and returns the updated member in the directory schema:
 All other fields are rejected, including organization, email, verification,
 staff/superuser flags, passwords, and session versions. Foreign, internal, and
 missing target accounts all return the same `404` response. The list endpoint
-remains read-only; the detail endpoint supports only PATCH and OPTIONS.
+remains read-only; the detail endpoint supports PATCH, DELETE, and OPTIONS.
+
+`DELETE /api/accounts/members/<id>/` removes a member from the directory and
+revokes their access without deleting their work history. Removal deactivates
+the account, invalidates its sessions, disables its password, removes its stored
+Google Calendar connection, and replaces its email with an internal placeholder.
+The original email can then be invited again as a separate account. Removed
+accounts cannot be reactivated through PATCH. Administrators cannot remove
+themselves or members of another organization.
 
 - Every organization must retain at least one active, email-verified admin.
   Removing the last one returns `409` with `code: "last_admin"`.

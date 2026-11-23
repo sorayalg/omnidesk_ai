@@ -33,6 +33,8 @@ Abbreviated paths in each row share the directory of the first fully qualified f
 
 ## Recorded verification
 
+On November 24, 2026, backend security dependencies were updated: Django REST Framework is constrained to `>=3.18.2,<3.19` and cryptography to `>=50.0.0,<51`. The rebuilt local web and Gmail worker containers use **DRF 3.18.3** and **cryptography 50.0.2**. The rebuilt image passed **274 backend tests with no failures and 10 skipped**; the invitation/account-creation browser check also passed in the updated local environment. Dependency consistency, Django checks, and the pending-migration check passed. An OSV lookup of 27 local package/version entries (including the container's pip version, excluding optional browser tooling) reported no known advisories at the time of this check. This is a bounded dependency check, not a security certification or a live Google/SMTP integration test.
+
 After completing invitation onboarding and member removal on November 23, 2026, the final application passed **274 backend tests with no failures and 10 skipped**, **21 frontend tests**, the **Vite build**, and a real-browser check that accepts an invitation, creates an account, and signs in. The migration consistency check reported no pending model changes. The previously uncommitted membership and invitation changes are now included.
 
 The merged application prepared for `main` was checked separately on November 23, 2026: **272 backend tests run with no failures and 10 skipped**, **21 frontend tests passed**, and the **Vite build succeeded**. The smaller backend count compared with the working-tree snapshot below reflects the uncommitted development changes excluded from this merge.

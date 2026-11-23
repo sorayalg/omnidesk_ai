@@ -6,6 +6,12 @@ OmniDesk AI is a full-stack web application for organizations that handle custom
 
 The project combines a Django REST backend with a React interface, PostgreSQL for persistent data, and Redis for browser presence. Optional integrations connect Gmail, Google Calendar, Google Meet, and an AI provider.
 
+**Review this project:** [Screenshots and walkthrough](docs/product-tour.md) · [Architecture and design decisions](docs/architecture.md) · [Validation and review guide](docs/review-guide.md)
+
+![OmniDesk engineering board with fictional demonstration tickets](docs/media/engineering-board.png)
+
+*The real application, captured locally with synthetic data. No customer data or live service credentials are included.*
+
 ## The problem it addresses
 
 When support and engineering work in separate tools, customer conversations, investigation notes, ownership, and meeting details can become difficult to follow. OmniDesk AI connects these activities in one organization workspace.

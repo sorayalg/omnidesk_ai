@@ -2,13 +2,14 @@
 
 ## A short review path
 
-The current application implementation and this portfolio package are on the `feat/ticket-analytics` branch. Select that branch on GitHub before inspecting code, or check it out locally:
+The current committed application implementation and this portfolio package are available on the default `main` branch. For a local review:
 
 ```sh
-git switch feat/ticket-analytics
+git switch main
+git pull --ff-only origin main
 ```
 
-The default branch may contain an earlier application version until the feature work is merged.
+Uncommitted local development changes are not included in this published version.
 
 1. Read the [README](../README.md) for the problem and product workflow.
 2. Open the [product tour](product-tour.md) to see the real interface with synthetic records.
@@ -31,6 +32,8 @@ The default branch may contain an earlier application version until the feature 
 Abbreviated paths in each row share the directory of the first fully qualified file.
 
 ## Recorded verification
+
+The merged application prepared for `main` was checked separately on November 23, 2026: **272 backend tests run with no failures and 10 skipped**, **21 frontend tests passed**, and the **Vite build succeeded**. The smaller backend count compared with the working-tree snapshot below reflects the uncommitted development changes excluded from this merge.
 
 On November 23, 2026, checks against the local development working tree produced:
 

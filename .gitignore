@@ -7,3 +7,5 @@ __pycache__/
 db.sqlite3
 staticfiles/
 media/
+frontend/node_modules/
+apps/accounts/static/accounts/frontend/

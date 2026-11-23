@@ -53,4 +53,36 @@ class ResendVerificationSerializer(StrictSerializer):
 
 class LoginSerializer(StrictSerializer):
     email = serializers.EmailField(max_length=254)
-    password = serializers.CharField(write_only=True, trim_whitespace=False)
+    password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=1024)
+
+
+class OrganizationMemberSerializer(serializers.ModelSerializer):
+    status = serializers.SerializerMethodField()
+    presence = serializers.SerializerMethodField()
+    devices = serializers.SerializerMethodField()
+
+    class Meta:
+        model = CustomUser
+        fields = ["id", "first_name", "last_name", "email", "role", "status", "last_login", "presence", "devices"]
+        read_only_fields = fields
+
+    def get_status(self, user):
+        if user.email_verified_at is None:
+            return "unverified"
+        return "active" if user.is_active else "inactive"
+
+    def get_presence(self, user):
+        return self.context["presence"].get(user.pk, {}).get("presence", "unknown")
+
+    def get_devices(self, user):
+        return self.context["presence"].get(user.pk, {}).get("devices", [])
+
+
+class UpdateMemberSerializer(StrictSerializer):
+    role = serializers.ChoiceField(choices=CustomUser.Role.choices, required=False)
+    is_active = serializers.BooleanField(required=False)
+
+    def validate(self, attrs):
+        if not attrs:
+            raise serializers.ValidationError("Provide a role or account activation change.")
+        return attrs

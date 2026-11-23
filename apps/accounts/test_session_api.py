@@ -61,6 +61,14 @@ class SessionAccountAPITests(TestCase):
         }, format="json").status_code, 403)
         self.assertEqual(self.client.get(reverse("accounts:me")).status_code, 403)
 
+    def test_oversized_password_is_rejected_before_authentication(self):
+        from unittest.mock import patch
+
+        with patch("apps.accounts.views.authenticate") as authenticate:
+            response = self.login(password="x" * 1025)
+        self.assertEqual(response.status_code, 400)
+        authenticate.assert_not_called()
+
     def test_wrong_missing_inactive_and_unverified_accounts_have_generic_error(self):
         responses = [self.login(password="wrong"), self.login(email="missing@example.com")]
         self.user.is_active = False

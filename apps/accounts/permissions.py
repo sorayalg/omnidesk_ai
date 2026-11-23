@@ -25,3 +25,10 @@ class HasActiveOrganization(BasePermission):
             and user.organization.is_active
             and Subscription.objects.valid().filter(organization_id=user.organization_id).exists()
         )
+
+
+class IsOrganizationAdmin(HasActiveOrganization):
+    message = "Organization administrator access is required."
+
+    def has_permission(self, request, view):
+        return super().has_permission(request, view) and request.user.role == request.user.Role.ADMIN

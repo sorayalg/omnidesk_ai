@@ -44,6 +44,8 @@ INSTALLED_APPS = [
     'apps.organizations.apps.OrganizationsConfig',
     'apps.subscriptions.apps.SubscriptionsConfig',
     'apps.invitations.apps.InvitationsConfig',
+    'apps.tickets.apps.TicketsConfig',
+    'apps.calendar',
 
 ]
 
@@ -52,6 +54,7 @@ AUTHENTICATION_BACKENDS = ["apps.accounts.backends.OrganizationModelBackend"]
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
+    'django.middleware.locale.LocaleMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
@@ -116,7 +119,9 @@ AUTH_PASSWORD_VALIDATORS = [
 # Internationalization
 # https://docs.djangoproject.com/en/5.2/topics/i18n/
 
-LANGUAGE_CODE = 'en-us'
+LANGUAGE_CODE = 'en'
+LANGUAGES = [("en", "English")]
+LOCALE_PATHS = [BASE_DIR / "locale"]
 
 TIME_ZONE = 'UTC'
 
@@ -129,6 +134,7 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
 STATIC_URL = 'static/'
+FRONTEND_BUILD_DIR = BASE_DIR / "apps/accounts/static/accounts/frontend"
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
@@ -153,3 +159,42 @@ REST_FRAMEWORK = {
     "NUM_PROXIES": 0,
     "DEFAULT_PERMISSION_CLASSES": ["apps.accounts.permissions.HasActiveOrganization"],
 }
+
+# Presence is ephemeral and shared across web workers; default throttles keep
+# their existing cache configuration. Never store authentication tokens here.
+PRESENCE_REDIS_URL = os.getenv("PRESENCE_REDIS_URL", "redis://redis:6379/1")
+PRESENCE_KEY_PREFIX = "omnidesk:presence:v1"
+PRESENCE_TIMEOUT = 90
+PRESENCE_INTERVAL = 30
+
+GMAIL_CLIENT_ID = os.getenv("GMAIL_CLIENT_ID", "")
+GMAIL_CLIENT_SECRET = os.getenv("GMAIL_CLIENT_SECRET", "")
+GMAIL_REDIRECT_URI = os.getenv("GMAIL_REDIRECT_URI", "http://localhost:8001/api/tickets/gmail/callback/")
+GMAIL_TOKEN_ENCRYPTION_KEY = os.getenv("GMAIL_TOKEN_ENCRYPTION_KEY", "")
+GMAIL_SYNC_INTERVAL = 30
+
+# Development request logs must not retain short-lived OAuth codes or state.
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "filters": {"oauth_query": {"()": "apps.tickets.logging.RedactOAuthQuery"}},
+    "handlers": {"console": {"class": "logging.StreamHandler", "filters": ["oauth_query"]}},
+    "loggers": {"django.server": {"handlers": ["console"], "level": "INFO", "propagate": False}},
+}
+
+# Server-side AI credentials; never included in frontend config.
+OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
+OPENAI_SUMMARY_MODEL = os.environ.get("OPENAI_SUMMARY_MODEL", "gpt-4.1-mini")
+
+AI_SUMMARY_PROVIDER = os.environ.get("AI_SUMMARY_PROVIDER", "gemini")
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+GEMINI_SUMMARY_MODEL = os.environ.get("GEMINI_SUMMARY_MODEL", "gemini-3.5-flash-lite")
+
+# A screenshot is limited to 5 MB (base64 adds approximately one third).
+DATA_UPLOAD_MAX_MEMORY_SIZE = 8 * 1024 * 1024
+
+# Separate per-user calendar connection; credentials can share the existing OAuth client.
+GOOGLE_CALENDAR_CLIENT_ID = os.getenv("GOOGLE_CALENDAR_CLIENT_ID", GMAIL_CLIENT_ID)
+GOOGLE_CALENDAR_CLIENT_SECRET = os.getenv("GOOGLE_CALENDAR_CLIENT_SECRET", GMAIL_CLIENT_SECRET)
+GOOGLE_CALENDAR_TOKEN_ENCRYPTION_KEY = os.getenv("GOOGLE_CALENDAR_TOKEN_ENCRYPTION_KEY", GMAIL_TOKEN_ENCRYPTION_KEY)
+GOOGLE_CALENDAR_REDIRECT_URI = os.getenv("GOOGLE_CALENDAR_REDIRECT_URI", "http://localhost:8001/api/calendar/google/callback/")

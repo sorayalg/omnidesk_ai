@@ -12,6 +12,7 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.csrf import csrf_protect
 from rest_framework import status
 from rest_framework.parsers import JSONParser
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.renderers import JSONRenderer
@@ -19,7 +20,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import CustomUser
-from .serializers import LoginSerializer
+from .member_services import MemberChangeError, update_member
+from .devices import device_type
+from .permissions import HasActiveOrganization, IsOrganizationAdmin
+from .presence import end_session, heartbeat, member_presence
+from .serializers import OrganizationMemberSerializer
+from .serializers import UpdateMemberSerializer
+from .serializers import LoginSerializer, StrictSerializer
 from .throttling import LoginThrottle
 from apps.subscriptions.models import Subscription
 from .serializers import EmailVerificationSerializer, OrganizationSignupSerializer, ResendVerificationSerializer
@@ -69,7 +76,23 @@ class LoginView(SessionAccountView):
 
 class LogoutView(SessionAccountView):
     def post(self, request):
+        user, session_key = request.user, request.session.session_key
         logout(request)
+        end_session(user, session_key)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class PresenceHeartbeatView(SessionAccountView):
+    permission_classes = [HasActiveOrganization]
+    http_method_names = ["post", "options"]
+
+    def post(self, request):
+        # Identity is exclusively session-owned; reject impersonation fields.
+        serializer = StrictSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        device = device_type(request.headers.get("User-Agent", ""))
+        if not heartbeat(request.user, request.session.session_key, device):
+            return Response({"detail": "Presence temporarily unavailable."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -92,6 +115,47 @@ class CurrentAccountView(SessionAccountView):
             } if subscription else None,
             "can_access_workspace": bool(organization and organization.is_active and valid),
         })
+
+
+class OrganizationMemberPagination(PageNumberPagination):
+    page_size = 50
+
+
+class OrganizationMemberListView(SessionAccountView):
+    permission_classes = [IsOrganizationAdmin]
+    http_method_names = ["get", "head", "options"]
+
+    def get(self, request):
+        # The organization always comes from the authenticated session.
+        members = CustomUser.objects.filter(
+            organization_id=request.user.organization_id,
+            account_type=CustomUser.AccountType.ORGANIZATION,
+        ).only(
+            "id", "first_name", "last_name", "email", "role", "is_active",
+            "email_verified_at", "last_login", "session_version",
+        ).order_by("last_name", "first_name", "pk")
+        paginator = OrganizationMemberPagination()
+        page = paginator.paginate_queryset(members, request, view=self)
+        presence = member_presence(request.user.organization_id, page)
+        return paginator.get_paginated_response(OrganizationMemberSerializer(page, many=True, context={"presence": presence}).data)
+
+
+class OrganizationMemberUpdateView(SessionAccountView):
+    permission_classes = [IsOrganizationAdmin]
+    http_method_names = ["patch", "options"]
+
+    def patch(self, request, member_id):
+        serializer = UpdateMemberSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            member = update_member(actor=request.user, member_id=member_id, **serializer.validated_data)
+        except MemberChangeError as error:
+            code = 409 if error.code == "last_admin" else 404 if error.code == "member_not_found" else 400
+            return Response({"code": error.code, "detail": error.detail}, status=code)
+        if member.pk == request.user.pk and not member.is_active:
+            logout(request)
+        presence = member_presence(member.organization_id, [member])
+        return Response(OrganizationMemberSerializer(member, context={"presence": presence}).data)
 
 
 class PublicOnboardingView(APIView):

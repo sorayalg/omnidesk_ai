@@ -1,0 +1,14 @@
+# Engineering planning and read receipts
+
+Engineering tickets have four workflow states: Pending, Queued, In progress and Resolved. A resolved ticket can be reopened to Pending or Queued without making a second engineering ticket. Earlier result text is retained; resolution metadata is cleared and a history event records the change. A result is required to resolve; In progress requires an assigned engineer.
+
+All active organization members can move board cards and assign themselves, including taking over a card that has another owner. Only managers can assign another person or clear someone else's assignment. Card document editing is limited to the current owner and managers. Priority, due date and queue position are managed by the owner, a manager, or a member triaging an unassigned card. Movement and assignment events include actor names; cards show the last mover and assigner. Priority order is Urgent, High, Normal, Low, followed by queue position, due date and creation time. Smaller queue positions come first.
+
+Board and Team workload are available from the engineering workspace. Card details open in a dialog directly from the board; there is no List tab. Board cards can be moved by dragging or by their accessible Move menu; no drag gesture is required on mobile. Each board column initially shows 25 cards. Load more cards paginates that column without leaving the board. The team view lists active engineers and up to ten in-progress investigations each, with a link to all their tickets. Due dates are date-only values, and overdue status follows the company's timezone.
+
+Opening a ticket records the version seen by that user. Listing cards does not mark their contents as read. Engineering changes, additional customer information and comment edits/posts increment the content revision. A stale read acknowledgement cannot mark a newer revision as read. Read receipts retain names and timestamps, identifying readers who have not yet seen newer updates. Moving an unread card on the board does not falsely claim its content was read. Support read tracking uses the latest stored message id and is separate for every staff member. Both lists emphasize unread subjects, and allow marking a ticket unread again.
+
+Detail data and board queues poll periodically. Unsaved engineering document edits are not replaced by polling. Expected update timestamps protect changes made in another session. All read, board, planning and workload APIs scope data to the logged-in organization.
+
+
+Labels are shared within an organization. Any active board member can create a label, choose its color, attach or detach it from a card, and rename or recolor it. A rename or color change affects every card with that label and records an activity event on those cards. Labels from another organization cannot be listed, edited or attached. Colors must be six-digit hex values; the interface chooses black or white label text for contrast.
